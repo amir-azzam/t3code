@@ -1,3 +1,4 @@
+import type { artifactContextRecord } from "@t3tools/shared/composerContextReferences";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import type { ComposerPathSearchTarget } from "@t3tools/client-runtime/state/threads";
 import {
@@ -13,6 +14,7 @@ import type { ServerProviderSkill, ServerProviderSlashCommand } from "@t3tools/c
 import {
   BlocksIcon,
   FolderIcon,
+  LayersIcon,
   MessagesSquareIcon,
   PackageIcon,
   SettingsIcon,
@@ -87,6 +89,13 @@ export type ComposerCommandItem =
       id: string;
       type: "thread";
       thread: ScopedThreadRef;
+      label: string;
+      description: string;
+    }
+  | {
+      id: string;
+      type: "artifact";
+      artifact: Parameters<typeof artifactContextRecord>[0];
       label: string;
       description: string;
     }
@@ -418,6 +427,9 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
       {props.item.type === "thread" ? (
         <MessagesSquareIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
       ) : null}
+      {props.item.type === "artifact" ? (
+        <LayersIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
+      ) : null}
       {props.item.type === "environment" ? (
         <EnvironmentMachineIcon
           kind={props.item.machine}
@@ -491,6 +503,7 @@ const LISTBOX_LABEL_BY_TRIGGER: Record<ComposerTriggerKind, string> = {
   "pull-request": msg("Pull requests"),
   "slash-command": msg("Commands"),
   skill: msg("Skills"),
+  artifact: msg("Artifacts"),
 };
 
 const SKILL_SOURCE_ICON_BY_KIND: Record<ProviderSkillSourceKind, LucideIcon> = {

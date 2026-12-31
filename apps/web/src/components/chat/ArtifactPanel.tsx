@@ -10,6 +10,7 @@ import {
   type ArtifactPanelTab,
   type ArtifactViewSelection,
 } from "@t3tools/client-runtime/state/artifacts";
+import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { ArtifactId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
@@ -40,7 +41,10 @@ import { toastManager } from "~/components/ui/toast";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { artifactEnvironment } from "~/state/artifacts";
+import { usePreparedConnection } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { ArtifactShareButton } from "../artifacts/ArtifactShareButton";
+import { downloadTextFile } from "../artifacts/downloadTextFile";
 import { ReadOnlySourcePreview } from "../files/AttachmentFilePreview";
 
 interface AssembledState {
@@ -57,6 +61,9 @@ export function ArtifactPanel(props: {
   const gt = useGT();
   const artifactId = ArtifactId.make(props.artifactId);
   const theme = useHtmlRenderTheme();
+  const preparedConnection = usePreparedConnection(props.threadRef.environmentId);
+  const httpBaseUrl =
+    preparedConnection._tag === "Some" ? preparedConnection.value.httpBaseUrl : null;
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [selection, setSelection] = useState<ArtifactViewSelection | undefined>(undefined);
   const [assembled, setAssembled] = useState<AssembledState | null>(null);
@@ -153,7 +160,11 @@ export function ArtifactPanel(props: {
     let cancelled = false;
     void assembleArtifactDocument({
       document: documentData,
-      resolveUrl: (relativeUrl) => relativeUrl,
+      // A remote environment serves its own vendor chunks, not this app's origin.
+      resolveUrl: (relativeUrl) =>
+        httpBaseUrl === null
+          ? relativeUrl
+          : (resolveAssetUrl(httpBaseUrl, relativeUrl) ?? relativeUrl),
       fetcher: {
         fetchText: async (url) => {
           const response = await fetch(url);
@@ -182,7 +193,7 @@ export function ArtifactPanel(props: {
     return () => {
       cancelled = true;
     };
-  }, [documentData, documentKey]);
+  }, [documentData, documentKey, httpBaseUrl]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes live T3 theme updates into the sandboxed artifact iframe via postMessage
   useEffect(() => {
@@ -206,15 +217,7 @@ export function ArtifactPanel(props: {
       isHtmlDoc ? "document" : "source",
       head.latest.language,
     );
-    const blob = new Blob([body], {
-      type: isHtmlDoc ? "text/html;charset=utf-8" : "text/plain;charset=utf-8",
-    });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = fileName;
-    anchor.click();
-    URL.revokeObjectURL(url);
+    downloadTextFile(fileName, body, isHtmlDoc ? "text/html" : "text/plain");
   };
 
   const handleRestore = async () => {
@@ -341,6 +344,11 @@ export function ArtifactPanel(props: {
           <Button size="icon-xs" variant="ghost" title={gt`Download`} onClick={handleDownload}>
             <DownloadIcon className="size-3.5" />
           </Button>
+          <ArtifactShareButton
+            threadRef={props.threadRef}
+            artifactId={artifactId}
+            version={resolved.selectedVersion}
+          />
           <Button
             size="icon-xs"
             variant="ghost"

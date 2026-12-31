@@ -4,6 +4,16 @@ import {
 } from "@t3tools/client-runtime/composer-editor/trigger-continuation";
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
+import {
+  composerArtifactItem,
+  matchComposerArtifactItems,
+} from "@t3tools/client-runtime/composerArtifactItems";
+import type {
+  EnvironmentArtifactsListResult,
+  ThreadArtifactsListResult,
+} from "@t3tools/contracts/artifact";
+import { artifactContextRecord } from "@t3tools/shared/composerContextReferences";
+import { artifactEnvironment } from "../../state/artifacts.ts";
 import { appThreadOpens } from "@t3tools/client-runtime/state/thread-search";
 import {
   type ComposerEnvironmentCandidate,
@@ -185,6 +195,13 @@ type CommandItem =
     }
   | {
       readonly id: string;
+      readonly type: "artifact";
+      readonly artifact: Parameters<typeof artifactContextRecord>[0];
+      readonly label: string;
+      readonly description: string;
+    }
+  | {
+      readonly id: string;
       readonly type: "environment";
       readonly environmentId: EnvironmentId;
       readonly machine: EnvironmentMachineKind;
@@ -215,6 +232,10 @@ const NO_WORKTREE = Atom.make<string | null>(null);
 const NO_ENTRIES = Atom.make(AsyncResult.initial<ProjectSearchEntriesResult, never>(false));
 const NO_PULL_REQUESTS = Atom.make(AsyncResult.initial<PullRequestListResult, never>(false));
 const NO_SHELLS = Atom.make([]);
+const NO_THREAD_ARTIFACTS = Atom.make(AsyncResult.initial<ThreadArtifactsListResult, never>(false));
+const NO_ENVIRONMENT_ARTIFACTS = Atom.make(
+  AsyncResult.initial<EnvironmentArtifactsListResult, never>(false),
+);
 const NO_PROJECTS = Atom.make([]);
 const NO_PRESENTATIONS = Atom.make(new Map());
 const NO_PEER_LINK_NAMES = Atom.make(
@@ -500,6 +521,7 @@ function replacementFor(item: CommandItem): string {
     case "command":
       return item.command === "side" || item.command === "btw" ? `/${item.command} ` : "";
     case "thread":
+    case "artifact":
     case "environment":
     case "pull-request":
       return "";
@@ -680,6 +702,9 @@ function ItemIcon(props: { readonly item: CommandItem; readonly theme: Theme }) 
     return <Icon name={status.icon} size={14} color={toneColor(theme, status.tone)} />;
   }
   if (item.type === "thread") return <Icon name="text.bubble" size={14} color={theme.iconSubtle} />;
+  if (item.type === "artifact") {
+    return <Icon name="square.grid.2x2" size={14} color={theme.iconSubtle} />;
+  }
   if (item.type === "environment") {
     return <Icon name={MACHINE_SYMBOLS[item.machine]} size={14} color={theme.iconSubtle} />;
   }
@@ -710,6 +735,8 @@ function groupLabel(
         : resolve(msg("Mentions"));
     case "pull-request":
       return resolve(msg("Pull requests"));
+    case "artifact":
+      return resolve(msg("Artifacts"));
   }
 }
 
@@ -915,6 +942,19 @@ function MenuPopover(props: {
       link.label,
     ]),
   );
+  const threadArtifacts = useAtomValue(
+    trigger.kind === "artifact" && props.hasThread
+      ? artifactEnvironment.subscribeList({
+          environmentId,
+          input: { threadId: props.threadRef.threadId },
+        })
+      : NO_THREAD_ARTIFACTS,
+  );
+  const environmentArtifacts = useAtomValue(
+    trigger.kind === "artifact"
+      ? artifactEnvironment.subscribeEnvironmentList({ environmentId, input: { limit: 100 } })
+      : NO_ENVIRONMENT_ARTIFACTS,
+  );
   const results: CommandItem[] =
     trigger.kind === "slash-command"
       ? slashItems({
@@ -927,68 +967,79 @@ function MenuPopover(props: {
           offersSecret: props.onAddSecret !== null,
           resolve: m,
         })
-      : trigger.kind === "skill"
-        ? skillItems(trigger, props.provider, props.cwd, props.expandsSkillText)
-        : trigger.kind === "pull-request"
-          ? pullRequestSearch.entries.map((entry): CommandItem => ({
-              id: `pr:${entry.projectId}:${threadPullRequestKeyOf(entry)}`,
-              type: "pull-request",
-              pullRequest: {
-                number: entry.number,
-                title: entry.title,
-                url: entry.url,
-                headBranch: entry.headBranch,
-                baseBranch: entry.baseBranch,
-                state: entry.state,
-                isDraft: entry.isDraft,
-              },
-              label: `#${entry.number}`,
-              description: `${entry.isDraft ? m(msg({ context: "pull request state" })`Draft`) : m(PULL_REQUEST_STATE_LABELS[entry.state])} · ${
-                entry.repository.toLowerCase() === props.repository?.toLowerCase()
-                  ? ""
-                  : `${entry.repository} · `
-              }${entry.title}`,
-            }))
-          : [
-              ...matchComposerThreadItems(
-                {
-                  shells,
-                  environmentId,
-                  linkedEnvironments,
-                  excludeThreadId: props.hasThread ? props.threadRef.threadId : null,
-                  threadOpens: appThreadOpens,
-                  query: pathQuery,
-                  now,
+      : trigger.kind === "artifact"
+        ? matchComposerArtifactItems({
+            threadArtifacts: AsyncResult.getOrElse(threadArtifacts, () => null)?.artifacts ?? [],
+            environmentArtifacts:
+              AsyncResult.getOrElse(environmentArtifacts, () => null)?.artifacts ?? [],
+            currentThreadId: props.hasThread ? props.threadRef.threadId : null,
+            query: trigger.query,
+          }).map((match): CommandItem => ({
+            ...composerArtifactItem(match, environmentId, m(msg("This thread"))),
+            type: "artifact",
+          }))
+        : trigger.kind === "skill"
+          ? skillItems(trigger, props.provider, props.cwd, props.expandsSkillText)
+          : trigger.kind === "pull-request"
+            ? pullRequestSearch.entries.map((entry): CommandItem => ({
+                id: `pr:${entry.projectId}:${threadPullRequestKeyOf(entry)}`,
+                type: "pull-request",
+                pullRequest: {
+                  number: entry.number,
+                  title: entry.title,
+                  url: entry.url,
+                  headBranch: entry.headBranch,
+                  baseBranch: entry.baseBranch,
+                  state: entry.state,
+                  isDraft: entry.isDraft,
                 },
-                m,
-              ),
-              ...matchComposerEnvironmentItems(
-                {
-                  environments,
-                  linkedEnvironments,
+                label: `#${entry.number}`,
+                description: `${entry.isDraft ? m(msg({ context: "pull request state" })`Draft`) : m(PULL_REQUEST_STATE_LABELS[entry.state])} · ${
+                  entry.repository.toLowerCase() === props.repository?.toLowerCase()
+                    ? ""
+                    : `${entry.repository} · `
+                }${entry.title}`,
+              }))
+            : [
+                ...matchComposerThreadItems(
+                  {
+                    shells,
+                    environmentId,
+                    linkedEnvironments,
+                    excludeThreadId: props.hasThread ? props.threadRef.threadId : null,
+                    threadOpens: appThreadOpens,
+                    query: pathQuery,
+                    now,
+                  },
+                  m,
+                ),
+                ...matchComposerEnvironmentItems(
+                  {
+                    environments,
+                    linkedEnvironments,
+                    environmentId,
+                    query: pathQuery,
+                  },
+                  m,
+                ),
+                ...modelItems(props.options, props.providers, pathQuery),
+                ...matchComposerProjectItems({
+                  projects,
                   environmentId,
                   query: pathQuery,
-                },
-                m,
-              ),
-              ...modelItems(props.options, props.providers, pathQuery),
-              ...matchComposerProjectItems({
-                projects,
-                environmentId,
-                query: pathQuery,
-              }).map((item): CommandItem => ({ ...item, kind: "directory" })),
-              ...pathSearch.entries.map((entry): CommandItem => {
-                const parts = entry.path.normalize("NFC").split("/");
-                return {
-                  id: `path:${entry.path}`,
-                  type: "path",
-                  path: projectPanelPath(entry.path),
-                  kind: entry.kind,
-                  label: parts[parts.length - 1] ?? entry.path,
-                  description: parts.length > 1 ? parts.slice(0, -1).join("/") : "",
-                };
-              }),
-            ];
+                }).map((item): CommandItem => ({ ...item, kind: "directory" })),
+                ...pathSearch.entries.map((entry): CommandItem => {
+                  const parts = entry.path.normalize("NFC").split("/");
+                  return {
+                    id: `path:${entry.path}`,
+                    type: "path",
+                    path: projectPanelPath(entry.path),
+                    kind: entry.kind,
+                    label: parts[parts.length - 1] ?? entry.path,
+                    description: parts.length > 1 ? parts.slice(0, -1).join("/") : "",
+                  };
+                }),
+              ];
   const { items, trigger: settledTrigger } = settleComposerSearch({
     trigger,
     results,
@@ -1022,6 +1073,9 @@ function MenuPopover(props: {
   };
   const select = (item: CommandItem) => {
     switch (item.type) {
+      case "artifact":
+        attach(artifactContextRecord(item.artifact));
+        return;
       case "thread": {
         const shell = shells.find(
           (candidate) =>

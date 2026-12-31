@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import * as ArtifactService from "../../../artifacts/ArtifactService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { loadCaller } from "../../threadAccess.ts";
+import { loadCaller, readThread } from "../../threadAccess.ts";
 import { ArtifactToolkit } from "./tools.ts";
 
 function toFailure(error: ArtifactError): OrchestratorMcpFailure {
@@ -67,10 +67,13 @@ const handlers = {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const { thread } = yield* McpInvocationContext.requireThreadScope(scope, "artifact_read");
       const artifacts = yield* ArtifactService.ArtifactService;
+      const threadId = input.threadId ?? thread.threadId;
+      // Another thread's artifact needs the same access as reading that thread.
+      if (threadId !== thread.threadId) yield* readThread(threadId);
       if (input.id === undefined) {
         const listed = yield* artifacts
           .list({
-            threadId: thread.threadId,
+            threadId,
             ...(input.includeHidden !== undefined ? { includeHidden: input.includeHidden } : {}),
           })
           .pipe(Effect.mapError(toFailure));
@@ -88,7 +91,7 @@ const handlers = {
       }
       const source = yield* artifacts
         .readSource({
-          threadId: thread.threadId,
+          threadId,
           artifactId: ArtifactId.make(input.id),
           ...(input.version !== undefined ? { version: input.version } : {}),
           ...(input.offset !== undefined ? { offset: input.offset } : {}),

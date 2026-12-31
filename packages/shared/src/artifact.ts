@@ -1,3 +1,4 @@
+import { ARTIFACT_SHARE_PAGE_ROUTE } from "@t3tools/contracts/artifactShare";
 import {
   ARTIFACT_SLUG_PATTERN,
   type ArtifactKind,
@@ -169,4 +170,39 @@ export function artifactDownloadFileName(
     return `${base}.html`;
   }
   return `${base}${artifactSourceFileExtension(kind, language)}`;
+}
+
+export interface ArtifactShareLink {
+  readonly origin: string;
+  readonly token: string;
+}
+
+const parseUrl = (value: string): URL | null => {
+  try {
+    return new URL(value.trim());
+  } catch {
+    return null;
+  }
+};
+
+/** Reads a pasted `<origin>/shared-artifact#<token>` link. */
+export function parseArtifactShareUrl(rawUrl: string): ArtifactShareLink | null {
+  const url = parseUrl(rawUrl);
+  if (!url || (url.protocol !== "http:" && url.protocol !== "https:")) return null;
+  if (url.pathname.replace(/\/$/, "") !== ARTIFACT_SHARE_PAGE_ROUTE) return null;
+  const token = url.hash.slice(1);
+  return token.length > 0 ? { origin: url.origin, token } : null;
+}
+
+export const buildArtifactImportAppLink = (shareUrl: string): string =>
+  `t3code://artifact-import?${new URLSearchParams({ url: shareUrl })}`;
+
+/** Reads the share link from a `t3code://artifact-import` link on any app channel scheme. */
+export function readArtifactImportAppLink(value: string): string | null {
+  const url = parseUrl(value);
+  if (!url || !/^t3code(-[a-z]+)?:$/.test(url.protocol) || url.host !== "artifact-import") {
+    return null;
+  }
+  const shareUrl = url.searchParams.get("url");
+  return shareUrl !== null && parseArtifactShareUrl(shareUrl) !== null ? shareUrl : null;
 }

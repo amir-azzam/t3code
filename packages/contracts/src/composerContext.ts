@@ -1,9 +1,11 @@
 import * as Schema from "effect/Schema";
 
+import { ArtifactKind } from "./artifact.ts";
 import { SnapShotSource } from "./chatAttachment.ts";
 
 import { AssistantCitation } from "./assistantCitations.ts";
 import {
+  ArtifactId,
   EnvironmentId,
   ForwardCompatibleArray,
   GuestMessageId,
@@ -30,6 +32,7 @@ export const COMPOSER_CONTEXT_KINDS = [
   "thread",
   "environment",
   "response",
+  "artifact",
 ] as const;
 export type KnownComposerContextKind = (typeof COMPOSER_CONTEXT_KINDS)[number];
 
@@ -270,9 +273,26 @@ export const ResponseContextRecord = Schema.Struct({
 });
 export type ResponseContextRecord = typeof ResponseContextRecord.Type;
 
+/** A published artifact. Only its identity travels: the agent reads it with `artifact_read`. */
+export const ArtifactContextRecord = Schema.Struct({
+  ...recordBase,
+  kind: Schema.Literal("artifact"),
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  artifactId: ArtifactId,
+  artifactVersion: PositiveInt,
+  artifactKind: ArtifactKind,
+  title: ContextLabel,
+});
+export type ArtifactContextRecord = typeof ArtifactContextRecord.Type;
+
 const isJson = Schema.is(Schema.Json);
 
 /** Excludes known discriminators so malformed known records fail their own schema. */
+/** The records that point the agent at work held elsewhere. Drafts keep them in one list. */
+export const ReferenceContextRecord = Schema.Union([ThreadContextRecord, ArtifactContextRecord]);
+export type ReferenceContextRecord = typeof ReferenceContextRecord.Type;
+
 export const UnknownContextRecord = Schema.Struct({
   ...recordBase,
   kind: ComposerContextKind.check(Schema.isPattern(KNOWN_KIND_PATTERN)),
@@ -302,6 +322,7 @@ export const KnownComposerContextRecord = Schema.Union([
   ThreadContextRecord,
   EnvironmentContextRecord,
   ResponseContextRecord,
+  ArtifactContextRecord,
 ]);
 export type KnownComposerContextRecord = typeof KnownComposerContextRecord.Type;
 

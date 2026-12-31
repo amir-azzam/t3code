@@ -9,6 +9,7 @@ import chip_git_pull_request_arrow from "../../../../mobile/assets/context-chip-
 import chip_git_pull_request_closed from "../../../../mobile/assets/context-chip-icons/git-pull-request-closed.png";
 import chip_git_pull_request_draft from "../../../../mobile/assets/context-chip-icons/git-pull-request-draft.png";
 import chip_image from "../../../../mobile/assets/context-chip-icons/image.png";
+import chip_layers from "../../../../mobile/assets/context-chip-icons/layers.png";
 import chip_lock from "../../../../mobile/assets/context-chip-icons/lock.png";
 import chip_message_circle from "../../../../mobile/assets/context-chip-icons/message-circle.png";
 import chip_messages_square from "../../../../mobile/assets/context-chip-icons/messages-square.png";
@@ -59,6 +60,10 @@ export const chipIcons: Record<string, { readonly image: ImageLoader; readonly a
   image: {
     image: chip_image,
     asset: "nitro_image_b4db4e1804f8cc72b7045f9851beee0e3bb07926ac3ce81dc53d1769f672bc05",
+  },
+  layers: {
+    image: chip_layers,
+    asset: "nitro_image_ced4c1601363bb3a323086b0c33990b0427fb63cb251551b73f685d4a50c325d",
   },
   lock: {
     image: chip_lock,

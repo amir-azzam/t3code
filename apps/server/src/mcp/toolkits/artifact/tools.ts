@@ -5,6 +5,7 @@ import {
   ARTIFACT_MAX_NOTE_LENGTH,
   ARTIFACT_MAX_TITLE_LENGTH,
 } from "@t3tools/contracts/artifact";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Schema from "effect/Schema";
 import * as McpSchema from "effect/ai/McpSchema";
@@ -98,8 +99,13 @@ const ArtifactPublishTool = Tool.make("artifact_publish", {
 
 const ArtifactReadTool = Tool.make("artifact_read", {
   description:
-    "List artifacts in this thread (omit id) or read the clean authored source of a specific artifact version (pass id, optional version/offset/limit). Use this before editing an artifact after compaction or a provider switch.",
+    "List artifacts in this thread (omit id) or read the clean authored source of a specific artifact version (pass id, optional version/offset/limit). Use this before editing an artifact after compaction or a provider switch. Pass threadId to read another thread's artifact, such as one the user referenced; publishing always writes to this thread.",
   parameters: Schema.Struct({
+    threadId: Schema.optional(
+      ThreadId.annotate({
+        description: "Thread that owns the artifact. Defaults to this thread.",
+      }),
+    ),
     id: Schema.optional(
       Schema.String.annotate({
         description: "Artifact slug to read. Omit to list all visible artifacts in this thread.",

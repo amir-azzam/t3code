@@ -7,9 +7,21 @@ import type {
   EnvironmentArtifactHead,
   ThreadArtifactDocumentResult,
 } from "@t3tools/contracts/artifact";
-import type { ArtifactId } from "@t3tools/contracts/baseSchemas";
+import {
+  ARTIFACT_SHARE_READ_ROUTE,
+  PUBLIC_ARTIFACT_MAX_CONTENT_BYTES,
+  PublicArtifactReadResult,
+  PublicArtifactSource,
+  type ArtifactShareRecord,
+} from "@t3tools/contracts/artifactShare";
+import type { ArtifactId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
-import { assembleArtifactHtml } from "@t3tools/shared/artifact";
+import {
+  artifactDownloadFileName,
+  assembleArtifactHtml,
+  parseArtifactShareUrl,
+} from "@t3tools/shared/artifact";
+import * as Schema from "effect/Schema";
 import type * as Atom from "effect/reactivity/Atom";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
@@ -62,6 +74,22 @@ export function createArtifactEnvironmentAtoms<R, E>(
     setVisibility: createEnvironmentRpcCommand(runtime, {
       label: "environment-command:artifacts:set-visibility",
       tag: WS_METHODS.threadArtifactsSetVisibility,
+    }),
+    listSharesQuery: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:artifacts:shares",
+      tag: WS_METHODS.artifactSharesList,
+    }),
+    createShare: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:artifacts:create-share",
+      tag: WS_METHODS.artifactSharesCreate,
+    }),
+    revokeShare: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:artifacts:revoke-share",
+      tag: WS_METHODS.artifactSharesRevoke,
+    }),
+    importArtifact: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:artifacts:import",
+      tag: WS_METHODS.threadArtifactsImport,
     }),
   };
 }
@@ -202,7 +230,7 @@ export interface ArtifactVendorFetcher {
 const globalVendorCache = new Map<string, Promise<string>>();
 
 export async function assembleArtifactDocument(input: {
-  readonly document: ThreadArtifactDocumentResult;
+  readonly document: Pick<ThreadArtifactDocumentResult, "shellHtml" | "vendorAssets">;
   readonly resolveUrl: (relativeUrl: string) => string;
   readonly fetcher: ArtifactVendorFetcher;
 }): Promise<string> {
@@ -320,4 +348,66 @@ export function countUnseenArtifacts(
     if (head.latest.createdAt > lastSeenCreatedAt) count += 1;
   }
   return count;
+}
+
+export { parseArtifactShareUrl };
+
+export function findArtifactShare(
+  shares: ReadonlyArray<ArtifactShareRecord>,
+  threadId: ThreadId,
+  artifactId: ArtifactId,
+): ArtifactShareRecord | null {
+  return (
+    shares.find((share) => share.threadId === threadId && share.artifactId === artifactId) ?? null
+  );
+}
+
+const decodeSharedArtifact = Schema.decodeUnknownSync(PublicArtifactReadResult);
+
+export async function fetchSharedArtifactPayload(
+  shareUrl: string,
+  signal?: AbortSignal,
+): Promise<PublicArtifactReadResult> {
+  const link = parseArtifactShareUrl(shareUrl);
+  if (link === null) throw new Error("Not an artifact share link.");
+  // oxlint-disable-next-line effecttsgo/global-fetch -- the public share page and import run without a session or Effect runtime
+  const response = await fetch(`${link.origin}${ARTIFACT_SHARE_READ_ROUTE}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ token: link.token }),
+    credentials: "omit",
+    referrerPolicy: "no-referrer",
+    ...(signal ? { signal } : {}),
+  });
+  if (!response.ok) throw new Error("Artifact share is not available.");
+  return decodeSharedArtifact(await response.json());
+}
+
+/** The portable form of a shared artifact, for import and `.t3artifact.json` export. */
+export function toPublicArtifactSource(artifact: PublicArtifactReadResult): PublicArtifactSource {
+  return {
+    schemaVersion: 1,
+    title: artifact.title,
+    kind: artifact.kind,
+    ...(artifact.language !== undefined ? { language: artifact.language } : {}),
+    content: artifact.content,
+  };
+}
+
+export function artifactExportFileName(title: string): string {
+  return artifactDownloadFileName(title, "markdown", "source").replace(/\.md$/, ".t3artifact.json");
+}
+
+const decodeArtifactFile = Schema.decodeUnknownSync(Schema.fromJsonString(PublicArtifactSource));
+
+/** Reads an exported `.t3artifact.json` file, or null when it is not one or is too large. */
+export function parsePublicArtifactFile(text: string): PublicArtifactSource | null {
+  try {
+    const source = decodeArtifactFile(text);
+    return new TextEncoder().encode(source.content).length <= PUBLIC_ARTIFACT_MAX_CONTENT_BYTES
+      ? source
+      : null;
+  } catch {
+    return null;
+  }
 }

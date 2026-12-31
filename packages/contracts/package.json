@@ -13,6 +13,7 @@
     "./agentTools": "./src/agentTools.ts",
     "./applicationEvent": "./src/applicationEvent.ts",
     "./artifact": "./src/artifact.ts",
+    "./artifactShare": "./src/artifactShare.ts",
     "./assets": "./src/assets.ts",
     "./assistantCitations": "./src/assistantCitations.ts",
     "./auth": "./src/auth.ts",

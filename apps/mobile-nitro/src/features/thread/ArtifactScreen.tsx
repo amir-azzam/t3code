@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   artifactKindLabel,
   assembleArtifactDocument,
+  findArtifactShare,
   jumpToLatestArtifactVersion,
   previousArtifactVersion,
   resolveArtifactView,
@@ -26,6 +27,7 @@ import type { DetailRoutes } from "../../routes.ts";
 import { artifactEnvironment } from "../../state/artifacts.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession } from "../../state/server.ts";
+import { copyText } from "../../platform/native.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { type PostToPage, WebView } from "../../ui/WebView.tsx";
@@ -56,6 +58,22 @@ export function ArtifactScreen() {
   const [selection, setSelection] = useState<ArtifactViewSelection | undefined>(undefined);
   const [assembled, setAssembled] = useState<AssembledState | null>(null);
   const [mutating, setMutating] = useState(false);
+
+  const canShare = useAtomValue(
+    artifactEnvironment.createShare.permissionAtom(params.environmentId),
+  );
+  const canRevoke = useAtomValue(
+    artifactEnvironment.revokeShare.permissionAtom(params.environmentId),
+  );
+  const sharesAtom = artifactEnvironment.listSharesQuery({
+    environmentId: params.environmentId,
+    input: {},
+  });
+  const sharesResult = useAtomValue(sharesAtom);
+  const share = AsyncResult.isSuccess(sharesResult)
+    ? findArtifactShare(sharesResult.value.shares, params.threadId, artifactId)
+    : null;
+  const [shareStatus, setShareStatus] = useState<string | null>(null);
 
   const listResult = useAtomValue(
     artifactEnvironment.subscribeList({
@@ -184,6 +202,47 @@ export function ArtifactScreen() {
     }
   };
 
+  // Creating is an upsert: an existing link keeps its address.
+  const handleShare = async (version: number) => {
+    setMutating(true);
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      artifactEnvironment.createShare,
+      {
+        environmentId: params.environmentId,
+        input: { threadId: params.threadId, artifactId, version },
+      },
+      { reportFailure: false },
+    );
+    setMutating(false);
+    const url = result._tag === "Success" ? result.value.urls[0]?.url : undefined;
+    if (url === undefined) {
+      setShareStatus(m(msg("Could not share the artifact.")));
+      return;
+    }
+    copyText(url);
+    setShareStatus(m(msg`Link copied: ${{ url }}`));
+    appAtomRegistry.refresh(sharesAtom);
+  };
+
+  const handleStopSharing = async () => {
+    if (!share) return;
+    setMutating(true);
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      artifactEnvironment.revokeShare,
+      { environmentId: params.environmentId, input: { shareId: share.shareId } },
+      { reportFailure: false },
+    );
+    setMutating(false);
+    if (result._tag === "Success") {
+      setShareStatus(m(msg("Stopped sharing")));
+      appAtomRegistry.refresh(sharesAtom);
+    } else {
+      setShareStatus(m(msg("Could not stop sharing.")));
+    }
+  };
+
   const handleToggleHidden = async () => {
     if (!head) return;
     const nextHidden = head.hiddenAt === null;
@@ -277,6 +336,30 @@ export function ArtifactScreen() {
             </Text>
           </Pressable>
         ) : null}
+        {canShare ? (
+          <Pressable
+            disabled={mutating}
+            onPress={() => void handleShare(share?.version ?? resolved.selectedVersion)}
+          >
+            <Text color={colors.primaryText} fontSize={12}>
+              {share ? m(msg("Copy link")) : m(msg("Share"))}
+            </Text>
+          </Pressable>
+        ) : null}
+        {canShare && share && share.version !== resolved.selectedVersion ? (
+          <Pressable disabled={mutating} onPress={() => void handleShare(resolved.selectedVersion)}>
+            <Text color={colors.primaryText} fontSize={12}>
+              {m(msg`Update link to v${{ version: resolved.selectedVersion }}`)}
+            </Text>
+          </Pressable>
+        ) : null}
+        {canRevoke && share ? (
+          <Pressable disabled={mutating} onPress={() => void handleStopSharing()}>
+            <Text color={colors.muted} fontSize={12}>
+              {m(msg("Stop sharing"))}
+            </Text>
+          </Pressable>
+        ) : null}
         <Pressable disabled={mutating} onPress={() => void handleToggleHidden()}>
           <Text color={colors.muted} fontSize={12}>
             {head.hiddenAt === null ? m(msg("Hide")) : m(msg("Unhide"))}
@@ -284,6 +367,13 @@ export function ArtifactScreen() {
         </Pressable>
       </View>
       <View layout={{ height: 1 }} style={{ background: colors.border }} />
+      {shareStatus ? (
+        <View layout={{ padding: 12 }}>
+          <Text color={colors.muted} fontSize={12}>
+            {shareStatus}
+          </Text>
+        </View>
+      ) : null}
 
       <View layout={{ flex: 1 }}>
         {activeTab === "preview" && isCompiledKind ? (

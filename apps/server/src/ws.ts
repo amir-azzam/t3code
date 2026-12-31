@@ -182,6 +182,7 @@ import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.t
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as ArtifactService from "./artifacts/ArtifactService.ts";
+import * as ArtifactShareService from "./artifacts/ArtifactShareService.ts";
 import * as HomeWidgets from "./homeWidgets.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
@@ -3493,6 +3494,7 @@ const layerWsRpc = (
         const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
         const homeWidgets = yield* HomeWidgets.HomeWidgetService;
         const artifacts = yield* ArtifactService.ArtifactService;
+        const artifactShares = yield* ArtifactShareService.ArtifactShareService;
         const workflows = yield* Workflows.Workflows;
         const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
         // The service's messages are built from its own attributes, so they are safe to send.
@@ -4144,6 +4146,17 @@ const layerWsRpc = (
             Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
               Effect.andThen(scheduledTasks.rotateWebhookToken(input)),
             ),
+          [WS_METHODS.threadArtifactsImport]: (input) =>
+            Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
+              Effect.andThen(artifactShares.importIntoThread(input)),
+            ),
+          [WS_METHODS.artifactSharesCreate]: (input) =>
+            Effect.annotateCurrentSpan({
+              "orchestration_v2.thread_id": input.threadId,
+              "artifact.id": input.artifactId,
+            }).pipe(Effect.andThen(artifactShares.create(input))),
+          [WS_METHODS.artifactSharesList]: () => artifactShares.list,
+          [WS_METHODS.artifactSharesRevoke]: (input) => artifactShares.revoke(input),
           [WS_METHODS.guestShareCreate]: (input) =>
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
               Effect.andThen(guestShares.create(input)),

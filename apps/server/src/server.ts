@@ -151,6 +151,8 @@ import * as ProcessRunner from "./processRunner.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as ArtifactService from "./artifacts/ArtifactService.ts";
+import * as ArtifactShareService from "./artifacts/ArtifactShareService.ts";
+import * as ArtifactShareHttp from "./artifacts/shareHttp.ts";
 import * as EventSink from "./orchestration-v2/EventSink.ts";
 import * as HomeWidgets from "./homeWidgets.ts";
 import * as Keybindings from "./keybindings.ts";
@@ -918,8 +920,13 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.mergeAll(
       layerTaskFolders,
       LayoutCommandApprovalWrites.layer,
-      ArtifactService.layer.pipe(
-        Layer.provide(Layer.mergeAll(RuntimeLayer.layerEventSink, IdAllocator.layer)),
+      ArtifactShareService.layer.pipe(
+        Layer.provide(ServerSecretStore.layer),
+        Layer.provideMerge(
+          ArtifactService.layer.pipe(
+            Layer.provide(Layer.mergeAll(RuntimeLayer.layerEventSink, IdAllocator.layer)),
+          ),
+        ),
       ),
     ),
   ),
@@ -1084,6 +1091,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerDesktopReadinessProofRoute,
     ServerHttp.layerAssetRoute,
     ServerHttp.layerArtifactRuntimeRoute,
+    ArtifactShareHttp.layer,
     ServerHttp.layerAttachmentUploadRoute,
     GuestHttp.layer,
     LinkThreadHttp.layer,

@@ -4675,6 +4675,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                           AND (v.anchor_run_id IS NULL OR r.run_id IS NULL OR r.status <> 'rolled_back')
                       `,
                 );
+                // Artifacts hidden in the source stay hidden in the fork.
+                writes.push(sql`
+                  INSERT OR IGNORE INTO orchestration_v2_projection_artifact_visibility (
+                    thread_id, artifact_id, hidden_at, updated_seq
+                  )
+                  SELECT ${event.payload.targetThreadId}, artifact_id, hidden_at, updated_seq
+                  FROM orchestration_v2_projection_artifact_visibility
+                  WHERE thread_id = ${event.payload.sourceThreadId}
+                `);
               }
               break;
             }

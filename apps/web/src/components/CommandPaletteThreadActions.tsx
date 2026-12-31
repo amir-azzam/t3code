@@ -12,6 +12,7 @@ import {
   CircleCheckIcon,
   ClockIcon,
   CopyIcon,
+  FileDownIcon,
   FolderIcon,
   FolderPlusIcon,
   GitBranchIcon,
@@ -35,6 +36,7 @@ import {
 
 import { useThreadActionMenu } from "../hooks/useThreadActionMenu";
 import { useRightPanelStore } from "../rightPanelStore";
+import { openArtifactImportDialog } from "./artifacts/artifactImportDialogState";
 import { artifactEnvironment } from "../state/artifacts";
 import { useAtomCommand } from "../state/use-atom-command";
 import {
@@ -103,6 +105,19 @@ export function useCommandPaletteThreadActions(input: {
       : EMPTY_ARTIFACTS_ATOM,
   );
   const menu = readMenu();
+  const importItems: Array<CommandPaletteActionItem> =
+    input.threadRef === null
+      ? []
+      : [
+          {
+            kind: "action",
+            value: "artifact:import",
+            searchTerms: ["artifact", "import", "share", "shared"],
+            title: gt`Import shared artifact`,
+            icon: <FileDownIcon className={ITEM_ICON_CLASS} />,
+            run: async () => openArtifactImportDialog(),
+          },
+        ];
   const artifactHeads =
     input.threadRef && AsyncResult.isSuccess(artifactsResult)
       ? artifactsResult.value.artifacts
@@ -139,7 +154,7 @@ export function useCommandPaletteThreadActions(input: {
           };
         });
 
-  if (!menu) return artifactItems;
+  if (!menu) return [...artifactItems, ...importItems];
 
   const toPaletteItem = (
     item: ContextMenuItem<ThreadActionMenuId>,
@@ -184,5 +199,9 @@ export function useCommandPaletteThreadActions(input: {
     };
   };
 
-  return [...artifactItems, ...menu.items.flatMap((item) => toPaletteItem(item) ?? [])];
+  return [
+    ...artifactItems,
+    ...importItems,
+    ...menu.items.flatMap((item) => toPaletteItem(item) ?? []),
+  ];
 }

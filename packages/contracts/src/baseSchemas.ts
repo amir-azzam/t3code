@@ -404,3 +404,5 @@ export const PlanId = makeEntityId("PlanId");
 export type PlanId = typeof PlanId.Type;
 export const ArtifactId = makeEntityId("ArtifactId");
 export type ArtifactId = typeof ArtifactId.Type;
+export const ArtifactShareId = makeEntityId("ArtifactShareId");
+export type ArtifactShareId = typeof ArtifactShareId.Type;

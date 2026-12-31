@@ -3345,6 +3345,15 @@ function UserMessageContent(props: UserMessageContentProps) {
       openThreadLink(scopeThreadRef(record.environmentId, record.threadId));
       return;
     }
+    if (record?.kind === "artifact" && "artifactId" in record) {
+      navigation.navigate("ThreadArtifact", {
+        environmentId: String(record.environmentId),
+        threadId: String(record.threadId),
+        artifactId: String(record.artifactId),
+        title: record.title,
+      });
+      return;
+    }
     const document = composerDocumentAttachmentRecord(record);
     if (document) {
       navigation.navigate("ThreadAttachment", {

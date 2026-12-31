@@ -17,11 +17,12 @@ import {
   collapseExpandedComposerCursor,
   composerSubmissionIntentForKey,
   isComposerMenuShown,
+  composerMenuHighlightsFirstItem,
 } from "../../composer-logic";
 import { promptSuggestionToAccept } from "./usePromptSuggestion";
 import type {
   EnvironmentContextRecord,
-  ThreadContextRecord,
+  ReferenceContextRecord,
 } from "@t3tools/contracts/composerContext";
 import { composerTargetKey } from "../../composerDraftStore";
 import {
@@ -70,7 +71,7 @@ export function composerCommandKeyHandler(input: {
   ) => void;
   readonly setComposerDraftThreadContexts: (
     target: ChatComposerProps["composerDraftTarget"],
-    records: ReadonlyArray<ThreadContextRecord>,
+    records: ReadonlyArray<ReferenceContextRecord>,
   ) => void;
   readonly setComposerDraftEnvironmentContexts: (
     target: ChatComposerProps["composerDraftTarget"],
@@ -288,7 +289,9 @@ export function composerCommandKeyHandler(input: {
         (submissionIntent === "foreground" && !event.metaKey && !event.ctrlKey))
     ) {
       const currentItems = composerMenuItemsRef.current;
-      const selectedItem = activeComposerMenuItemRef.current ?? currentItems[0];
+      const selectedItem =
+        activeComposerMenuItemRef.current ??
+        (composerMenuHighlightsFirstItem(trigger) ? currentItems[0] : undefined);
       if (
         (key === "ArrowDown" || key === "ArrowUp") &&
         currentItems.length > 0 &&

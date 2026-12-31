@@ -21,7 +21,7 @@ import {
 } from "@t3tools/contracts/chatAttachment";
 import type {
   OrchestrationMessageContext,
-  ThreadContextRecord,
+  ReferenceContextRecord,
   EnvironmentContextRecord,
   ResponseContextRecord,
 } from "@t3tools/contracts/composerContext";
@@ -1481,7 +1481,7 @@ export interface ComposerSendContents {
   readonly sendableTerminalContexts: ReadonlyArray<TerminalContextDraft>;
   readonly previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
   readonly reviewComments: ReadonlyArray<ReviewCommentContext>;
-  readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
+  readonly threadContexts: ReadonlyArray<ReferenceContextRecord>;
   readonly environmentContexts: ReadonlyArray<EnvironmentContextRecord>;
   /** The response the message replies to. `prompt` already leads with its reference. */
   readonly replyTo: ResponseContextRecord | null;

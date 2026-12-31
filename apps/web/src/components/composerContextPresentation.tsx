@@ -13,6 +13,8 @@ import type {
   ComposerContextId,
   EnvironmentContextRecord,
   ThreadContextRecord,
+  ArtifactContextRecord,
+  ReferenceContextRecord,
 } from "@t3tools/contracts/composerContext";
 import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
@@ -60,6 +62,7 @@ import {
   createContextPresentationRegistry,
   type ContextPresentationCapability,
 } from "./contextPresentationRegistry";
+import { ArtifactContextChip } from "./ArtifactContextChip";
 import type { ContextChipKind } from "./ContextChip";
 import {
   ContextChipPopover,
@@ -98,6 +101,7 @@ export type ComposerDraftContextRecord =
       contextId?: ComposerContextId | undefined;
     }
   | { kind: "thread"; record: ThreadContextRecord }
+  | { kind: "artifact"; record: ArtifactContextRecord }
   | { kind: "environment"; record: EnvironmentContextRecord };
 
 export {
@@ -122,7 +126,7 @@ export function composerContextRecordsFromDraft(input: {
   terminalContexts: ReadonlyArray<TerminalContextDraft>;
   reviewComments?: ReadonlyArray<ReviewCommentContext>;
   previewAnnotations?: ReadonlyArray<PreviewAnnotationPayload>;
-  threadContexts?: ReadonlyArray<ThreadContextRecord>;
+  threadContexts?: ReadonlyArray<ReferenceContextRecord>;
   environmentContexts?: ReadonlyArray<EnvironmentContextRecord>;
   images?: ReadonlyArray<ComposerImageAttachment>;
   files?: ReadonlyArray<ComposerFileAttachment>;
@@ -193,7 +197,10 @@ export function composerContextRecordsFromDraft(input: {
     });
   }
   for (const record of input.threadContexts ?? []) {
-    records.set(record.contextId, { kind: "thread", record });
+    records.set(
+      record.contextId,
+      record.kind === "thread" ? { kind: "thread", record } : { kind: "artifact", record },
+    );
   }
   for (const record of input.environmentContexts ?? []) {
     records.set(record.contextId, { kind: "environment", record });
@@ -604,6 +611,7 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
     "preview-annotation",
     "thread",
     "environment",
+    "artifact",
   ],
   handlers: [
     {
@@ -700,6 +708,16 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
       render: (entry, context) =>
         entry.kind === "environment" ? (
           <EnvironmentContextChip record={entry.record} />
+        ) : (
+          <UnresolvedContextChip label={context.label} />
+        ),
+    },
+    {
+      kind: "artifact",
+      canRender: (entry) => entry.kind === "artifact",
+      render: (entry, context) =>
+        entry.kind === "artifact" ? (
+          <ArtifactContextChip record={entry.record} />
         ) : (
           <UnresolvedContextChip label={context.label} />
         ),

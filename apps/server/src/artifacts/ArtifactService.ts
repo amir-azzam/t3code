@@ -412,83 +412,54 @@ const make = Effect.gen(function* () {
   const listEnvironment = Effect.fn("ArtifactService.listEnvironment")(function* (
     input: EnvironmentArtifactsListInput,
   ) {
-    const includeHidden = input.includeHidden === true;
+    const includeHidden = input.includeHidden === true ? 1 : 0;
     const limit = input.limit ?? 100;
-    const [versionRows, visibilityRows] = yield* Effect.all([
-      sql<RawVersionRow & { readonly thread_title: string }>`
-        SELECT v.*, COALESCE(t.title, '') AS thread_title
+    const rows = yield* sql<
+      RawVersionRow & {
+        readonly thread_title: string;
+        readonly version_count: number;
+        readonly hidden_at: string | null;
+      }
+    >`
+      WITH visible AS (
+        SELECT v.*, COALESCE(t.title, '') AS thread_title, vis.hidden_at
         FROM orchestration_v2_projection_artifact_versions AS v
         INNER JOIN orchestration_v2_projection_threads AS t
           ON t.thread_id = v.thread_id AND t.deleted_at IS NULL
         LEFT JOIN orchestration_v2_projection_runs AS r
           ON r.thread_id = v.thread_id AND r.run_id = v.anchor_run_id
-        WHERE v.anchor_run_id IS NULL OR r.run_id IS NULL OR r.status <> 'rolled_back'
-        ORDER BY v.thread_id ASC, v.artifact_id ASC, v.version ASC
-      `.pipe(
-        Effect.mapError((cause) => storageError("Failed to query environment artifacts.", cause)),
+        LEFT JOIN orchestration_v2_projection_artifact_visibility AS vis
+          ON vis.thread_id = v.thread_id AND vis.artifact_id = v.artifact_id
+        WHERE (v.anchor_run_id IS NULL OR r.run_id IS NULL OR r.status <> 'rolled_back')
+          AND (${includeHidden} = 1 OR vis.hidden_at IS NULL)
       ),
-      sql<{
-        readonly thread_id: string;
-        readonly artifact_id: string;
-        readonly hidden_at: string | null;
-      }>`
-        SELECT thread_id, artifact_id, hidden_at
-        FROM orchestration_v2_projection_artifact_visibility
-      `.pipe(
-        Effect.mapError((cause) =>
-          storageError("Failed to query environment artifact visibility.", cause),
-        ),
-      ),
-    ]);
+      ranked AS (
+        SELECT
+          visible.*,
+          ROW_NUMBER() OVER (
+            PARTITION BY thread_id, artifact_id ORDER BY version DESC
+          ) AS version_rank,
+          COUNT(*) OVER (PARTITION BY thread_id, artifact_id) AS version_count
+        FROM visible
+      )
+      SELECT *
+      FROM ranked
+      WHERE version_rank = 1
+      ORDER BY created_at DESC, thread_id ASC, artifact_id ASC
+      LIMIT ${limit}
+    `.pipe(
+      Effect.mapError((cause) => storageError("Failed to query environment artifacts.", cause)),
+    );
 
-    const visibilityByKey = new Map<string, string | null>();
-    for (const row of visibilityRows) {
-      visibilityByKey.set(`${row.thread_id}\0${row.artifact_id}`, row.hidden_at);
-    }
-
-    const grouped = new Map<
-      string,
-      {
-        readonly threadId: ThreadId;
-        readonly threadTitle: string;
-        readonly artifactId: ArtifactId;
-        readonly versions: Array<ArtifactVersion>;
-      }
-    >();
-    for (const row of versionRows) {
-      const key = `${row.thread_id}\0${row.artifact_id}`;
-      const existing = grouped.get(key);
-      const parsed = rowToArtifactVersion(row);
-      if (existing) {
-        existing.versions.push(parsed);
-      } else {
-        grouped.set(key, {
-          threadId: row.thread_id as ThreadId,
-          threadTitle: row.thread_title,
-          artifactId: ArtifactId.make(row.artifact_id),
-          versions: [parsed],
-        });
-      }
-    }
-
-    const artifacts: Array<EnvironmentArtifactHead> = [];
-    for (const [key, entry] of grouped) {
-      const latest = entry.versions[entry.versions.length - 1];
-      if (!latest) continue;
-      const hiddenAt = visibilityByKey.get(key) ?? null;
-      if (!includeHidden && hiddenAt !== null) continue;
-      artifacts.push({
-        id: entry.artifactId,
-        threadId: entry.threadId,
-        threadTitle: entry.threadTitle,
-        latest,
-        versionCount: entry.versions.length,
-        hiddenAt,
-      });
-    }
-    artifacts.sort((left, right) => right.latest.createdAt.localeCompare(left.latest.createdAt));
     return {
-      artifacts: artifacts.slice(0, limit),
+      artifacts: rows.map((row): EnvironmentArtifactHead => ({
+        id: ArtifactId.make(row.artifact_id),
+        threadId: row.thread_id as ThreadId,
+        threadTitle: row.thread_title,
+        latest: rowToArtifactVersion(row),
+        versionCount: row.version_count,
+        hiddenAt: row.hidden_at,
+      })),
     } satisfies EnvironmentArtifactsListResult;
   });
 

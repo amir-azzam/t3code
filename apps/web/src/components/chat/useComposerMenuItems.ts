@@ -14,6 +14,17 @@ import {
   settleComposerSearch,
 } from "@t3tools/client-runtime/composer-editor/trigger-continuation";
 import { useAtomValue } from "@effect/atom-react";
+import {
+  composerArtifactItem,
+  matchComposerArtifactItems,
+} from "@t3tools/client-runtime/composerArtifactItems";
+import type {
+  EnvironmentArtifactsListResult,
+  ThreadArtifactsListResult,
+} from "@t3tools/contracts/artifact";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import { artifactEnvironment } from "~/state/artifacts";
 import { useState } from "react";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -57,6 +68,11 @@ import {
   slashCommandItemsForPromptPosition,
 } from "./composerSlashCommandSearch";
 import { threadOpens } from "~/state/threadOpens";
+
+const NO_THREAD_ARTIFACTS = Atom.make(AsyncResult.initial<ThreadArtifactsListResult, never>(false));
+const NO_ENVIRONMENT_ARTIFACTS = Atom.make(
+  AsyncResult.initial<EnvironmentArtifactsListResult, never>(false),
+);
 
 const COMPOSER_PULL_REQUEST_LIST_LIMIT = 99;
 const COMPOSER_PULL_REQUEST_RESULT_LIMIT = 12;
@@ -140,6 +156,20 @@ export function useComposerMenuItems({
   const debouncedPullRequestTextQuery = useDebouncedValue(pullRequestTextQuery, 180);
   const settledPullRequestTextQuery =
     pullRequestTextQuery === debouncedPullRequestTextQuery ? pullRequestTextQuery : null;
+  const isArtifactTrigger = composerTriggerKind === "artifact";
+  const threadArtifacts = useAtomValue(
+    isArtifactTrigger && activeThreadId !== null
+      ? artifactEnvironment.subscribeList({
+          environmentId,
+          input: { threadId: activeThreadId },
+        })
+      : NO_THREAD_ARTIFACTS,
+  );
+  const environmentArtifacts = useAtomValue(
+    isArtifactTrigger
+      ? artifactEnvironment.subscribeEnvironmentList({ environmentId, input: { limit: 100 } })
+      : NO_ENVIRONMENT_ARTIFACTS,
+  );
   const isPathTrigger = composerTriggerKind === "path";
   const environmentThreadShells = useVisibleThreadShells(isPathTrigger);
   const projects = useProjects();
@@ -390,6 +420,21 @@ export function useComposerMenuItems({
         slashCommandAtPromptStart,
       );
       return dedupeSlashMenuItems(searchSlashCommandItems(slashCommandItems, query));
+    }
+    if (composerTrigger.kind === "artifact") {
+      return matchComposerArtifactItems({
+        threadArtifacts: AsyncResult.isSuccess(threadArtifacts)
+          ? threadArtifacts.value.artifacts
+          : [],
+        environmentArtifacts: AsyncResult.isSuccess(environmentArtifacts)
+          ? environmentArtifacts.value.artifacts
+          : [],
+        currentThreadId: activeThreadId,
+        query: composerTrigger.query,
+      }).map((match) => ({
+        ...composerArtifactItem(match, environmentId, gt`This thread`),
+        type: "artifact" as const,
+      }));
     }
     if (composerTrigger.kind === "skill") {
       return searchProviderSkills(selectedProviderSkills, composerTrigger.query).map((skill) => ({

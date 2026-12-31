@@ -1,5 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ThreadContextRecord } from "@t3tools/contracts/composerContext";
+import type { ReferenceContextRecord } from "@t3tools/contracts/composerContext";
 import { mSource, msg } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
 import { collectInlineContextIds } from "@t3tools/client-runtime/composer-editor/inline-context-references";
@@ -31,15 +31,15 @@ export function composerDraftContentChanged(
 /** Attached threads the prompt still links to; replacing linked text leaves stale records. */
 export function referencedThreadContexts(draft: {
   readonly prompt: string;
-  readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
-}): ReadonlyArray<ThreadContextRecord> {
+  readonly threadContexts: ReadonlyArray<ReferenceContextRecord>;
+}): ReadonlyArray<ReferenceContextRecord> {
   if (draft.threadContexts.length === 0) return [];
   const referenced = new Set(collectInlineContextIds(draft.prompt));
   return draft.threadContexts.filter((record) => referenced.has(record.contextId));
 }
 
 interface ThreadReaders {
-  readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
+  readonly threadContexts: ReadonlyArray<ReferenceContextRecord>;
   readonly candidateEnvironmentIds: ReadonlyArray<EnvironmentId>;
   /** The draft's machine and the machines it links to, which the send guard also checks. */
   readonly draftEnvironmentId: EnvironmentId | null;
@@ -61,7 +61,7 @@ export function environmentsReadingEveryThread(input: ThreadReaders): Environmen
       input.threadContexts.every(
         (record) =>
           record.environmentId === environmentId ||
-          input.linkedEnvironments.has(record.environmentId),
+          (record.kind === "thread" && input.linkedEnvironments.has(record.environmentId)),
       ),
   );
 }

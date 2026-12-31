@@ -7,7 +7,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
 import type {
   ComposerContextRecord,
-  ThreadContextRecord,
+  ReferenceContextRecord,
 } from "@t3tools/contracts/composerContext";
 import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import {
@@ -113,7 +113,7 @@ export function useComposerStash(input: {
   readonly isComposerCollapsedMobile: boolean;
   readonly composerPreviewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
   readonly composerReviewComments: ReadonlyArray<ReviewCommentContext>;
-  readonly composerThreadContexts: ReadonlyArray<ThreadContextRecord>;
+  readonly composerThreadContexts: ReadonlyArray<ReferenceContextRecord>;
   readonly attachmentTargetKey: string;
   readonly hasPendingKeys?: boolean;
   readonly isComposerDraftTargetOpen: (targetKey: string) => boolean;

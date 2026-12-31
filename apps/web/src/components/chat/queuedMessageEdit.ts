@@ -12,7 +12,7 @@ import type {
   OrchestrationMessageContext,
   PreviewAnnotationContextRecord,
   ResponseContextRecord,
-  ThreadContextRecord,
+  ReferenceContextRecord,
 } from "@t3tools/contracts/composerContext";
 import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -127,7 +127,7 @@ export function matchRestorableQueuedAttachment(input: {
 export interface HydratedQueuedEditContext {
   readonly text: string;
   readonly reply: ResponseContextRecord | null;
-  readonly threadContexts: ThreadContextRecord[];
+  readonly threadContexts: ReferenceContextRecord[];
   readonly environmentContexts: EnvironmentContextRecord[];
   readonly terminalContexts: TerminalContextDraft[];
   readonly reviewComments: ReviewCommentContext[];
@@ -192,7 +192,7 @@ export function hydrateQueuedEditContext(input: {
   // A reply shows above the composer while its message is edited, not as a chip in the text.
   // Only the reply the text still points at: a removed or replaced one stays behind as a record.
   const reply = records.find(isResponseContextRecord) ?? null;
-  const threadContexts: ThreadContextRecord[] = [];
+  const threadContexts: ReferenceContextRecord[] = [];
   const environmentContexts: EnvironmentContextRecord[] = [];
   const terminalContexts: TerminalContextDraft[] = [];
   const reviewComments: ReviewCommentContext[] = [];
@@ -210,6 +210,7 @@ export function hydrateQueuedEditContext(input: {
     const record = asKnownContextRecord(candidate);
     switch (record?.kind) {
       case "thread":
+      case "artifact":
         threadContexts.push(record);
         break;
       case "environment":

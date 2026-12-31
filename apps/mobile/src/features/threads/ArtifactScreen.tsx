@@ -3,6 +3,7 @@ import { useNavigation, type StaticScreenProps } from "@react-navigation/native"
 import {
   artifactKindLabel,
   assembleArtifactDocument,
+  findArtifactShare,
   jumpToLatestArtifactVersion,
   previousArtifactVersion,
   resolveArtifactView,
@@ -24,6 +25,7 @@ import { WebView } from "react-native-webview";
 import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
 import { artifactEnvironment } from "../../state/artifacts";
+import { useEnvironmentQuery } from "../../state/query";
 import { environmentSession } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useHtmlRenderTheme } from "./HtmlRenderWebView";
@@ -61,6 +63,16 @@ export function ArtifactScreen({ route }: ArtifactScreenProps) {
   const setArtifactVisibility = useAtomCommand(artifactEnvironment.setVisibility, {
     reportFailure: false,
   });
+
+  const createShare = useAtomCommand(artifactEnvironment.createShare, { reportFailure: false });
+  const revokeShare = useAtomCommand(artifactEnvironment.revokeShare, { reportFailure: false });
+  const canShare = useAtomValue(artifactEnvironment.createShare.permissionAtom(environmentId));
+  const canRevoke = useAtomValue(artifactEnvironment.revokeShare.permissionAtom(environmentId));
+  const sharesQuery = useEnvironmentQuery(
+    artifactEnvironment.listSharesQuery({ environmentId, input: {} }),
+  );
+  const share = findArtifactShare(sharesQuery.data?.shares ?? [], threadId, artifactId);
+  const [shareStatus, setShareStatus] = useState<string | null>(null);
 
   const [selection, setSelection] = useState<ArtifactViewSelection | undefined>(undefined);
   const [assembled, setAssembled] = useState<AssembledState | null>(null);
@@ -192,6 +204,37 @@ export function ArtifactScreen({ route }: ArtifactScreenProps) {
     }
   };
 
+  // Creating is an upsert: an existing link keeps its address.
+  const handleShare = async (version: number) => {
+    setMutating(true);
+    const result = await createShare({
+      environmentId,
+      input: { threadId, artifactId, version },
+    });
+    setMutating(false);
+    const url = result._tag === "Success" ? result.value.urls[0]?.url : undefined;
+    if (url === undefined) {
+      setShareStatus(gt`Could not share the artifact.`);
+      return;
+    }
+    await Clipboard.setStringAsync(url);
+    setShareStatus(gt`Link copied: ${url}`);
+    sharesQuery.refresh();
+  };
+
+  const handleStopSharing = async () => {
+    if (!share) return;
+    setMutating(true);
+    const result = await revokeShare({ environmentId, input: { shareId: share.shareId } });
+    setMutating(false);
+    if (result._tag === "Success") {
+      setShareStatus(gt`Stopped sharing`);
+      sharesQuery.refresh();
+    } else {
+      setShareStatus(gt`Could not stop sharing.`);
+    }
+  };
+
   const handleToggleHidden = async () => {
     if (!head) return;
     const nextHidden = head.hiddenAt === null;
@@ -275,6 +318,35 @@ export function ArtifactScreen({ route }: ArtifactScreenProps) {
             >
               <Text className="text-xs text-foreground">{gt`Copy`}</Text>
             </Pressable>
+            {canShare ? (
+              <Pressable
+                disabled={mutating || sharesQuery.isPending}
+                onPress={() => void handleShare(share?.version ?? resolved.selectedVersion)}
+                className="rounded-md bg-surface-subtle px-2 py-1"
+              >
+                <Text className="text-xs text-foreground">{share ? gt`Copy link` : gt`Share`}</Text>
+              </Pressable>
+            ) : null}
+            {canShare && share && share.version !== resolved.selectedVersion ? (
+              <Pressable
+                disabled={mutating}
+                onPress={() => void handleShare(resolved.selectedVersion)}
+                className="rounded-md bg-surface-subtle px-2 py-1"
+              >
+                <Text className="text-xs text-foreground">
+                  {gt`Update link to v${resolved.selectedVersion}`}
+                </Text>
+              </Pressable>
+            ) : null}
+            {canRevoke && share ? (
+              <Pressable
+                disabled={mutating}
+                onPress={() => void handleStopSharing()}
+                className="rounded-md bg-surface-subtle px-2 py-1"
+              >
+                <Text className="text-xs text-foreground">{gt`Stop sharing`}</Text>
+              </Pressable>
+            ) : null}
             <Pressable
               disabled={mutating}
               onPress={() => void handleToggleHidden()}
@@ -285,6 +357,15 @@ export function ArtifactScreen({ route }: ArtifactScreenProps) {
               </Text>
             </Pressable>
           </View>
+
+          {shareStatus ? (
+            <Text
+              selectable
+              className="border-b border-border px-3 py-2 text-xs text-foreground-muted"
+            >
+              {shareStatus}
+            </Text>
+          ) : null}
 
           <View className="flex-1">
             {activeTab === "preview" && isCompiledKind ? (

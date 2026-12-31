@@ -518,6 +518,15 @@ import {
   ThreadArtifactVersionsResult,
 } from "./artifact.ts";
 import {
+  ArtifactShareCreateInput,
+  ArtifactShareCreateResult,
+  ArtifactShareError,
+  ArtifactShareRevokeInput,
+  ArtifactSharesListResult,
+  ThreadArtifactImportInput,
+  ThreadArtifactImportResult,
+} from "./artifactShare.ts";
+import {
   HomeWidgetApplyEditsInput,
   HomeWidgetApplyEditsResult,
   HomeWidgetDeleteInput,
@@ -756,6 +765,10 @@ export const WS_METHODS = {
   threadArtifactsDiff: "threadArtifacts.diff",
   threadArtifactsRestore: "threadArtifacts.restore",
   threadArtifactsSetVisibility: "threadArtifacts.setVisibility",
+  threadArtifactsImport: "threadArtifacts.import",
+  artifactSharesCreate: "artifactShares.create",
+  artifactSharesList: "artifactShares.list",
+  artifactSharesRevoke: "artifactShares.revoke",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
   scheduledTasksDelete: "scheduledTasks.delete",
@@ -2837,6 +2850,29 @@ const WsThreadArtifactsSetVisibilityRpc = Rpc.make(WS_METHODS.threadArtifactsSet
   error: Schema.Union([ArtifactError, EnvironmentAuthorizationError]),
 });
 
+const WsThreadArtifactsImportRpc = Rpc.make(WS_METHODS.threadArtifactsImport, {
+  payload: ThreadArtifactImportInput,
+  success: ThreadArtifactImportResult,
+  error: Schema.Union([ArtifactShareError, EnvironmentAuthorizationError]),
+});
+
+const WsArtifactSharesCreateRpc = Rpc.make(WS_METHODS.artifactSharesCreate, {
+  payload: ArtifactShareCreateInput,
+  success: ArtifactShareCreateResult,
+  error: Schema.Union([ArtifactShareError, EnvironmentAuthorizationError]),
+});
+
+const WsArtifactSharesListRpc = Rpc.make(WS_METHODS.artifactSharesList, {
+  payload: Schema.Struct({}),
+  success: ArtifactSharesListResult,
+  error: Schema.Union([ArtifactShareError, EnvironmentAuthorizationError]),
+});
+
+const WsArtifactSharesRevokeRpc = Rpc.make(WS_METHODS.artifactSharesRevoke, {
+  payload: ArtifactShareRevokeInput,
+  error: Schema.Union([ArtifactShareError, EnvironmentAuthorizationError]),
+});
+
 const WsGuestShareCreateRpc = Rpc.make(WS_METHODS.guestShareCreate, {
   payload: GuestShareCreateInput,
   success: GuestShareCreateResult,
@@ -3020,6 +3056,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadArtifactsDiffRpc,
   WsThreadArtifactsRestoreRpc,
   WsThreadArtifactsSetVisibilityRpc,
+  WsThreadArtifactsImportRpc,
+  WsArtifactSharesCreateRpc,
+  WsArtifactSharesListRpc,
+  WsArtifactSharesRevokeRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,
   WsScheduledTasksDeleteRpc,
