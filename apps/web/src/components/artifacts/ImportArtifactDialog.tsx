@@ -7,19 +7,26 @@ import {
   toPublicArtifactSource,
 } from "@t3tools/client-runtime/state/artifacts";
 import {
+  parseScopedThreadKey,
+  scopedThreadKey,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
+import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { PublicArtifactSource } from "@t3tools/contracts/artifactShare";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { useParams } from "@tanstack/react-router";
+import { useNavigate, useParams } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 
 import { useRightPanelStore } from "../../rightPanelStore";
 import { artifactEnvironment } from "../../state/artifacts";
+import { useVisibleThreadShells } from "../../state/entities";
+import { useEnvironments } from "../../state/environments";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { resolveThreadRouteTarget } from "../../threadRoutes";
+import { buildThreadRouteParams, resolveThreadRouteTarget } from "../../threadRoutes";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -53,12 +60,16 @@ export function ArtifactImportDialogHost() {
 
 function ImportArtifactDialog({
   request,
-  threadRef,
+  threadRef: openThreadRef,
 }: {
   readonly request: ArtifactImportRequest;
   readonly threadRef: ScopedThreadRef | null;
 }) {
   const gt = useGT();
+  // The link stays in the dialog until a thread is chosen, open or not.
+  const [chosenThreadKey, setChosenThreadKey] = useState<string | null>(null);
+  const threadRef =
+    chosenThreadKey === null ? openThreadRef : parseScopedThreadKey(chosenThreadKey);
   const [url, setUrl] = useState(request.initialUrl);
   const [source, setSource] = useState<PublicArtifactSource | null>(null);
   const [busy, setBusy] = useState(false);
@@ -136,11 +147,11 @@ function ImportArtifactDialog({
                 <span className="truncate text-sm font-medium">{source.title}</span>
               </div>
             ) : null}
-            {threadRef === null ? (
-              <p className="text-muted-foreground text-sm">
-                <T>Open a thread with at least one message to import into it.</T>
-              </p>
-            ) : null}
+            <ThreadPicker
+              value={threadRef === null ? "" : scopedThreadKey(threadRef)}
+              disabled={busy}
+              onChange={setChosenThreadKey}
+            />
             {error ? (
               <p role="alert" className="text-destructive text-xs">
                 {error}
@@ -154,6 +165,7 @@ function ImportArtifactDialog({
           </Button>
           {threadRef !== null ? (
             <ImportButton
+              opensThread={chosenThreadKey !== null}
               threadRef={threadRef}
               source={source}
               busy={busy}
@@ -167,13 +179,70 @@ function ImportArtifactDialog({
   );
 }
 
+function ThreadPicker({
+  value,
+  disabled,
+  onChange,
+}: {
+  readonly value: string;
+  readonly disabled: boolean;
+  readonly onChange: (threadKey: string) => void;
+}) {
+  const gt = useGT();
+  const threads = useVisibleThreadShells();
+  const { environments } = useEnvironments();
+  const groups = environments
+    .map((environment) => ({
+      environment,
+      threads: threads
+        .filter((thread) => thread.environmentId === environment.environmentId)
+        .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    }))
+    .filter((group) => group.threads.length > 0);
+  if (groups.length === 0 && value === "") {
+    return (
+      <p className="text-muted-foreground text-sm">
+        <T>Open a thread with at least one message to import into it.</T>
+      </p>
+    );
+  }
+  return (
+    <select
+      aria-label={gt`Thread to import into`}
+      value={value}
+      disabled={disabled}
+      onChange={(event) => onChange(event.target.value)}
+      className="w-full rounded-md border bg-background px-2 py-1.5 text-sm"
+    >
+      <option value="" disabled>
+        {gt`Choose a thread`}
+      </option>
+      {groups.map((group) => (
+        <optgroup key={group.environment.environmentId} label={group.environment.label}>
+          {group.threads.map((thread) => {
+            const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+            return (
+              <option key={key} value={key}>
+                {thread.title}
+              </option>
+            );
+          })}
+        </optgroup>
+      ))}
+    </select>
+  );
+}
+
 function ImportButton({
+  opensThread,
   threadRef,
   source,
   busy,
   onBusy,
   onError,
 }: {
+  /** Set when the thread was picked here, so the app moves to it. */
+  readonly opensThread: boolean;
   readonly threadRef: ScopedThreadRef;
   readonly source: PublicArtifactSource | null;
   readonly busy: boolean;
@@ -181,6 +250,7 @@ function ImportButton({
   readonly onError: (message: string) => void;
 }) {
   const gt = useGT();
+  const navigate = useNavigate();
   const canImport = useAtomValue(
     artifactEnvironment.importArtifact.permissionAtom(threadRef.environmentId),
   );
@@ -201,6 +271,12 @@ function ImportButton({
       useRightPanelStore
         .getState()
         .openArtifact(threadRef, { artifactId: head.id, title: head.latest.title });
+      if (opensThread) {
+        void navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(threadRef),
+        });
+      }
       toastManager.add({ title: gt`Artifact imported` });
       closeArtifactImportDialog();
     } else if (!isAtomCommandInterrupted(result)) {

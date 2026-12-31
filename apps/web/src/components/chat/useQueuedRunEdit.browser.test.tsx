@@ -1,6 +1,7 @@
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
+  ArtifactId,
   EnvironmentId,
   MessageId,
   RunId,
@@ -711,6 +712,42 @@ describe("useQueuedRunEdit", () => {
       expect.objectContaining({
         input: expect.objectContaining({
           edit: expect.objectContaining({ context: { version: 1, records: savedRecords } }),
+        }),
+      }),
+    );
+  });
+
+  it("lets the edit draft own artifact chips, so removing one drops it", async () => {
+    const { hook } = setup();
+    mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
+    const artifact = {
+      version: 1 as const,
+      kind: "artifact" as const,
+      contextId: ComposerContextId.make("artifact_dash"),
+      label: "Dashboard",
+      title: "Dashboard",
+      environmentId: ENV,
+      threadId: THREAD_A.threadId,
+      artifactId: ArtifactId.make("dash"),
+      artifactVersion: 1,
+      artifactKind: "react" as const,
+    };
+    const messageId = MessageId.make("message-1");
+    const text = `${formatInlineContextReference(artifact)} please fix`;
+    await using _screen = await render(
+      view(THREAD_A, "queued", hook, [
+        { id: messageId, text, context: { version: 1, records: [artifact] } },
+      ]),
+    );
+    await act(() => requireHook(hook).beginEdit({ runId: RUN, messageId, text, attachments: [] }));
+    expect(requireHook(hook).canMoveEditToStash).toBe(true);
+
+    await requireHook(hook).saveEdit(savedContent("please fix"), () => {});
+
+    expect(mocks.editQueuedRun).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        input: expect.objectContaining({
+          edit: expect.objectContaining({ context: { version: 1, records: [] } }),
         }),
       }),
     );

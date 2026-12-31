@@ -5,13 +5,16 @@ import {
   assembleArtifactDocument,
   findArtifactShare,
   jumpToLatestArtifactVersion,
+  pinnedArtifactSelection,
   previousArtifactVersion,
+  reachableArtifactShareUrls,
   resolveArtifactView,
   selectArtifactVersion,
   setArtifactPanelTab,
   type ArtifactPanelTab,
   type ArtifactViewSelection,
 } from "@t3tools/client-runtime/state/artifacts";
+import type { ArtifactShareUrl } from "@t3tools/contracts/artifactShare";
 import { ArtifactId, EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { artifactHasCompiledDocument } from "@t3tools/shared/artifact";
 import { htmlRenderThemeMessage } from "@t3tools/shared/htmlRender";
@@ -35,6 +38,8 @@ type ArtifactScreenProps = StaticScreenProps<{
   readonly threadId: string;
   readonly artifactId: string;
   readonly title?: string;
+  /** Opens pinned to this version. A link gives it as text. */
+  readonly version?: number | string;
 }>;
 
 interface AssembledState {
@@ -71,10 +76,15 @@ export function ArtifactScreen({ route }: ArtifactScreenProps) {
   const sharesQuery = useEnvironmentQuery(
     artifactEnvironment.listSharesQuery({ environmentId, input: {} }),
   );
+  const getShareUrls = useAtomCommand(artifactEnvironment.getShareUrls, { reportFailure: false });
   const share = findArtifactShare(sharesQuery.data?.shares ?? [], threadId, artifactId);
   const [shareStatus, setShareStatus] = useState<string | null>(null);
+  /** The links to pick from, after Copy link or Share. */
+  const [shareUrls, setShareUrls] = useState<ReadonlyArray<ArtifactShareUrl>>([]);
 
-  const [selection, setSelection] = useState<ArtifactViewSelection | undefined>(undefined);
+  const [selection, setSelection] = useState<ArtifactViewSelection | undefined>(() =>
+    pinnedArtifactSelection(Number(route.params.version) || undefined),
+  );
   const [assembled, setAssembled] = useState<AssembledState | null>(null);
   const [mutating, setMutating] = useState(false);
 
@@ -204,6 +214,16 @@ export function ArtifactScreen({ route }: ArtifactScreenProps) {
     }
   };
 
+  const showShareUrls = (urls: ReadonlyArray<ArtifactShareUrl>) => {
+    const reachable = reachableArtifactShareUrls(urls);
+    setShareUrls(reachable);
+    setShareStatus(
+      reachable.length > 0
+        ? gt`Tap a link to copy it.`
+        : gt`No other device can open this link. Set up remote access first.`,
+    );
+  };
+
   // Creating is an upsert: an existing link keeps its address.
   const handleShare = async (version: number) => {
     setMutating(true);
@@ -212,14 +232,32 @@ export function ArtifactScreen({ route }: ArtifactScreenProps) {
       input: { threadId, artifactId, version },
     });
     setMutating(false);
-    const url = result._tag === "Success" ? result.value.urls[0]?.url : undefined;
-    if (url === undefined) {
+    if (result._tag !== "Success") {
+      setShareUrls([]);
       setShareStatus(gt`Could not share the artifact.`);
       return;
     }
+    showShareUrls(result.value.urls);
+    sharesQuery.refresh();
+  };
+
+  // Reads the link as it is: its version and its expiry stay.
+  const handleShowLink = async () => {
+    if (!share) return;
+    setMutating(true);
+    const result = await getShareUrls({ environmentId, input: { shareId: share.shareId } });
+    setMutating(false);
+    if (result._tag !== "Success") {
+      setShareUrls([]);
+      setShareStatus(gt`Could not copy the link.`);
+      return;
+    }
+    showShareUrls(result.value.urls);
+  };
+
+  const handleCopyUrl = async (url: string) => {
     await Clipboard.setStringAsync(url);
     setShareStatus(gt`Link copied: ${url}`);
-    sharesQuery.refresh();
   };
 
   const handleStopSharing = async () => {
@@ -228,12 +266,16 @@ export function ArtifactScreen({ route }: ArtifactScreenProps) {
     const result = await revokeShare({ environmentId, input: { shareId: share.shareId } });
     setMutating(false);
     if (result._tag === "Success") {
+      setShareUrls([]);
       setShareStatus(gt`Stopped sharing`);
       sharesQuery.refresh();
     } else {
       setShareStatus(gt`Could not stop sharing.`);
     }
   };
+
+  const reachLabel = (reach: ArtifactShareUrl["reach"]) =>
+    reach === "connect" ? gt`Anyone` : reach === "tailnet" ? gt`Tailnet` : gt`Local network`;
 
   const handleToggleHidden = async () => {
     if (!head) return;
@@ -318,13 +360,21 @@ export function ArtifactScreen({ route }: ArtifactScreenProps) {
             >
               <Text className="text-xs text-foreground">{gt`Copy`}</Text>
             </Pressable>
-            {canShare ? (
+            {share ? (
               <Pressable
-                disabled={mutating || sharesQuery.isPending}
-                onPress={() => void handleShare(share?.version ?? resolved.selectedVersion)}
+                disabled={mutating}
+                onPress={() => void handleShowLink()}
                 className="rounded-md bg-surface-subtle px-2 py-1"
               >
-                <Text className="text-xs text-foreground">{share ? gt`Copy link` : gt`Share`}</Text>
+                <Text className="text-xs text-foreground">{gt`Copy link`}</Text>
+              </Pressable>
+            ) : canShare ? (
+              <Pressable
+                disabled={mutating || sharesQuery.isPending}
+                onPress={() => void handleShare(resolved.selectedVersion)}
+                className="rounded-md bg-surface-subtle px-2 py-1"
+              >
+                <Text className="text-xs text-foreground">{gt`Share`}</Text>
               </Pressable>
             ) : null}
             {canShare && share && share.version !== resolved.selectedVersion ? (
@@ -359,12 +409,26 @@ export function ArtifactScreen({ route }: ArtifactScreenProps) {
           </View>
 
           {shareStatus ? (
-            <Text
-              selectable
-              className="border-b border-border px-3 py-2 text-xs text-foreground-muted"
-            >
-              {shareStatus}
-            </Text>
+            <View className="gap-2 border-b border-border px-3 py-2">
+              <Text selectable className="text-xs text-foreground-muted">
+                {shareStatus}
+              </Text>
+              {shareUrls.map((entry) => (
+                <Pressable
+                  key={entry.url}
+                  accessibilityRole="button"
+                  onPress={() => void handleCopyUrl(entry.url)}
+                  className="rounded-md bg-surface-subtle px-2 py-1"
+                >
+                  <Text className="text-xs font-medium text-foreground">
+                    {reachLabel(entry.reach)}
+                  </Text>
+                  <Text numberOfLines={1} className="text-xs text-foreground-muted">
+                    {entry.url}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
           ) : null}
 
           <View className="flex-1">

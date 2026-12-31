@@ -1,4 +1,5 @@
 import {
+  ARTIFACT_MAX_SOURCE_BYTES,
   ArtifactError,
   ArtifactHead,
   ArtifactKind,
@@ -58,11 +59,7 @@ import { createAttachmentId, removeAttachmentFiles } from "../attachmentStore.ts
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import * as ServerConfig from "../config.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
-import {
-  applyArtifactEdits,
-  ARTIFACT_MAX_SOURCE_BYTES,
-  compileArtifactSource,
-} from "./ArtifactCompiler.ts";
+import { applyArtifactEdits, compileArtifactSource } from "./ArtifactCompiler.ts";
 import { getArtifactVendorAssetRefs, getArtifactVendorCodeMap } from "./ArtifactRuntimeAssets.ts";
 
 const DEFAULT_VERSIONS_LIMIT = 50;
@@ -130,11 +127,6 @@ export class ArtifactService extends Context.Service<
     readonly setVisibility: (
       input: ThreadArtifactSetVisibilityInput,
     ) => Effect.Effect<ThreadArtifactSetVisibilityResult, ArtifactError>;
-    readonly copyForFork: (input: {
-      readonly sourceThreadId: ThreadId;
-      readonly targetThreadId: ThreadId;
-      readonly throughRunOrdinal: number | null;
-    }) => Effect.Effect<void, ArtifactError>;
     readonly notifyThreadChanged: (threadId: ThreadId) => Effect.Effect<void>;
   }
 >()("t3/artifacts/ArtifactService") {}
@@ -1076,80 +1068,6 @@ const make = Effect.gen(function* () {
     return { head } satisfies ThreadArtifactSetVisibilityResult;
   });
 
-  // Snapshots visible versions up to the fork run ordinal so later parent rewinds never affect the child.
-  const copyForFork = Effect.fn("ArtifactService.copyForFork")(
-    function* (input: {
-      readonly sourceThreadId: ThreadId;
-      readonly targetThreadId: ThreadId;
-      readonly throughRunOrdinal: number | null;
-    }) {
-      const rows =
-        input.throughRunOrdinal === null
-          ? yield* sql<RawVersionRow>`
-              SELECT v.*
-              FROM orchestration_v2_projection_artifact_versions AS v
-              LEFT JOIN orchestration_v2_projection_runs AS r
-                ON r.thread_id = v.thread_id AND r.run_id = v.anchor_run_id
-              WHERE v.thread_id = ${input.sourceThreadId}
-                AND (v.anchor_run_id IS NULL OR r.run_id IS NULL OR r.status <> 'rolled_back')
-              ORDER BY v.created_seq ASC
-            `
-          : yield* sql<RawVersionRow>`
-              SELECT v.*
-              FROM orchestration_v2_projection_artifact_versions AS v
-              LEFT JOIN orchestration_v2_projection_runs AS r
-                ON r.thread_id = v.thread_id AND r.run_id = v.anchor_run_id
-              WHERE v.thread_id = ${input.sourceThreadId}
-                AND (
-                  v.anchor_run_id IS NULL
-                  OR (r.ordinal <= ${input.throughRunOrdinal} AND r.status <> 'rolled_back')
-                )
-              ORDER BY v.created_seq ASC
-            `;
-
-      for (const row of rows) {
-        yield* sql`
-          INSERT OR IGNORE INTO orchestration_v2_projection_artifact_versions (
-            thread_id, artifact_id, version, kind, title, language, note,
-            source_attachment_id, document_attachment_id, vendor_libs_json,
-            size_bytes, source_thread_id, run_id, anchor_run_id,
-            restored_from_version, created_at, created_seq
-          ) VALUES (
-            ${input.targetThreadId}, ${row.artifact_id}, ${row.version}, ${row.kind}, ${row.title},
-            ${row.language}, ${row.note}, ${row.source_attachment_id}, ${row.document_attachment_id},
-            ${row.vendor_libs_json}, ${row.size_bytes}, ${row.source_thread_id}, ${row.run_id},
-            ${row.anchor_run_id}, ${row.restored_from_version}, ${row.created_at}, ${row.created_seq}
-          )
-        `;
-      }
-
-      const visRows = yield* sql<{
-        artifact_id: string;
-        hidden_at: string | null;
-        updated_seq: number;
-      }>`
-        SELECT artifact_id, hidden_at, updated_seq
-        FROM orchestration_v2_projection_artifact_visibility
-        WHERE thread_id = ${input.sourceThreadId}
-      `;
-      for (const vis of visRows) {
-        yield* sql`
-          INSERT OR IGNORE INTO orchestration_v2_projection_artifact_visibility (
-            thread_id, artifact_id, hidden_at, updated_seq
-          ) VALUES (
-            ${input.targetThreadId}, ${vis.artifact_id}, ${vis.hidden_at}, ${vis.updated_seq}
-          )
-        `;
-      }
-    },
-    (effect) =>
-      effect.pipe(
-        Effect.mapError((cause) =>
-          storageError("Failed to copy artifacts for forked thread.", cause),
-        ),
-      ),
-  );
-
   return ArtifactService.of({
     list,
     subscribeList,
@@ -1163,7 +1081,6 @@ const make = Effect.gen(function* () {
     publish,
     restore,
     setVisibility,
-    copyForFork,
     notifyThreadChanged,
   });
 });

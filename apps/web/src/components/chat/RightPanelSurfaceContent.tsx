@@ -464,6 +464,7 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
             key={`${scopedThreadKey(threadRef)}:${surface.artifactId}`}
             threadRef={threadRef}
             artifactId={surface.artifactId}
+            request={surface}
             onClose={() => onCloseSurface(surface)}
           />
         </Suspense>

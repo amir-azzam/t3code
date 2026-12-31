@@ -3,12 +3,12 @@ import {
   artifactKindLabel,
   assembleArtifactDocument,
   jumpToLatestArtifactVersion,
+  pinnedArtifactSelection,
   previousArtifactVersion,
   resolveArtifactView,
   selectArtifactVersion,
   setArtifactPanelTab,
   type ArtifactPanelTab,
-  type ArtifactViewSelection,
 } from "@t3tools/client-runtime/state/artifacts";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { ArtifactId } from "@t3tools/contracts/baseSchemas";
@@ -56,6 +56,8 @@ interface AssembledState {
 export function ArtifactPanel(props: {
   readonly threadRef: ScopedThreadRef;
   readonly artifactId: string;
+  /** The last open of this artifact; a new one naming a version moves the viewer there. */
+  readonly request?: { readonly version?: number };
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -65,7 +67,14 @@ export function ArtifactPanel(props: {
   const httpBaseUrl =
     preparedConnection._tag === "Some" ? preparedConnection.value.httpBaseUrl : null;
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
-  const [selection, setSelection] = useState<ArtifactViewSelection | undefined>(undefined);
+  const [selection, setSelection] = useState(() => pinnedArtifactSelection(props.request?.version));
+  const [request, setRequest] = useState(props.request);
+  if (request !== props.request) {
+    setRequest(props.request);
+    if (props.request?.version !== undefined) {
+      setSelection(pinnedArtifactSelection(props.request.version));
+    }
+  }
   const [assembled, setAssembled] = useState<AssembledState | null>(null);
   const [mutating, setMutating] = useState(false);
 
@@ -95,13 +104,7 @@ export function ArtifactPanel(props: {
       input: { threadId: props.threadRef.threadId, artifactId, limit: 50 },
     }),
   );
-  const queriedVersions = AsyncResult.isSuccess(versionsResult)
-    ? versionsResult.value.versions
-    : [];
-  const versions =
-    head !== null && !queriedVersions.some((entry) => entry.version === head.latest.version)
-      ? [head.latest, ...queriedVersions]
-      : queriedVersions;
+  const versions = AsyncResult.isSuccess(versionsResult) ? versionsResult.value.versions : [];
 
   const sourceResult = useAtomValue(
     artifactEnvironment.readSourceQuery({
@@ -210,7 +213,8 @@ export function ArtifactPanel(props: {
   const handleDownload = () => {
     if (!head) return;
     const isHtmlDoc = isCompiledKind && assembledHtml !== null;
-    const body = isHtmlDoc ? assembledHtml : (sourceData?.content ?? "");
+    const body = isHtmlDoc ? assembledHtml : sourceData?.content;
+    if (body === undefined) return;
     const fileName = artifactDownloadFileName(
       head.latest.title,
       head.latest.kind,

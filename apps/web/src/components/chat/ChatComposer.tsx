@@ -716,14 +716,21 @@ function ComposerMenuPromptEditor({
   suggestions,
   searchKey,
   suggestionListId,
+  highlightFirst,
   ...editor
 }: Omit<ComposerPromptEditorProps, "activeSuggestionId" | "suggestionListId"> & {
+  highlightFirst: boolean;
   highlight: ComposerMenuHighlight;
   suggestions: ReadonlyArray<ComposerCommandItem>;
   searchKey: string | null;
   suggestionListId: string;
 }) {
-  const activeItemId = useComposerMenuActiveItemId(highlight, suggestions, searchKey);
+  const activeItemId = useComposerMenuActiveItemId(
+    highlight,
+    suggestions,
+    searchKey,
+    highlightFirst,
+  );
   return (
     <ComposerPromptEditor
       {...editor}
@@ -1678,13 +1685,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerMenuSearchKey = composerTrigger
     ? `${composerSessionKey}:${composerTrigger.kind}:${composerTrigger.query.trim().toLowerCase()}`
     : null;
+  const composerMenuHighlightFirst = composerMenuHighlightsFirstItem(composerTrigger);
   /** Reads past the last render: a key can follow the highlight before React commits it. */
   const readActiveComposerMenuItemId = () =>
     resolveComposerMenuActiveItemId({
       items: composerMenuItems,
       currentSearchKey: composerMenuSearchKey,
       ...composerMenuHighlight.getState(),
-      highlightFirst: composerMenuHighlightsFirstItem(composerTrigger),
+      highlightFirst: composerMenuHighlightFirst,
     });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed composer menu state to refs and the highlight store read by editor key handlers
@@ -5470,6 +5478,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   emptyStateText={composerMenuEmptyState}
                   highlight={composerMenuHighlight}
                   searchKey={composerMenuSearchKey}
+                  highlightFirst={composerMenuHighlightFirst}
                   onSelect={onSelectComposerItemStable}
                   onDismiss={onDismissComposerMenuStable}
                 />
@@ -5508,6 +5517,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   <ComposerMenuPromptEditor
                     highlight={composerMenuHighlight}
                     suggestions={composerSuggestionsVisible ? composerMenuItems : NO_SUGGESTIONS}
+                    highlightFirst={composerMenuHighlightFirst}
                     searchKey={composerMenuSearchKey}
                     draftKey={composerDraftTargetKey}
                     answeringQuestion={activePendingProgress !== null}

@@ -43,6 +43,7 @@ import { GitConfirmScreen } from "../features/thread/git/GitConfirmScreen.tsx";
 import { GitOverviewScreen } from "../features/thread/git/GitOverviewScreen.tsx";
 import { ArtifactScreen } from "../features/thread/ArtifactScreen.tsx";
 import { ArtifactsListScreen } from "../features/thread/ArtifactsListScreen.tsx";
+import { ImportArtifactScreen } from "../features/thread/ImportArtifactScreen.tsx";
 import { HtmlRenderScreen } from "../features/thread/HtmlRender.tsx";
 import { LinkedThreadScreen } from "../features/thread/LinkedThreadScreen.tsx";
 import { McpAppScreen } from "../features/thread/McpApp.tsx";
@@ -206,6 +207,11 @@ export function detailScreens(m: MessageResolver) {
         name="Artifact"
         component={ArtifactScreen}
         options={({ route }) => ({ title: route.params.title })}
+      />
+      <DetailStack.Screen
+        name="ImportArtifact"
+        component={ImportArtifactScreen}
+        options={{ title: m(msg("Import shared artifact")) }}
       />
       <DetailStack.Screen
         name="ArtifactsList"

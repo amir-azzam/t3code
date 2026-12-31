@@ -32,7 +32,10 @@ export function ArtifactContextChip(props: {
               onClick={() =>
                 useRightPanelStore
                   .getState()
-                  .openArtifact({ environmentId, threadId }, { artifactId, title })
+                  .openArtifact(
+                    { environmentId, threadId },
+                    { artifactId, title, version: artifactVersion },
+                  )
               }
               draggable={false}
             />

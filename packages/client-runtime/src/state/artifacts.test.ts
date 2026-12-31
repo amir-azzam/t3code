@@ -1,8 +1,28 @@
-import { describe, expect, it } from "vite-plus/test";
-import { ArtifactId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ArtifactHead } from "@t3tools/contracts/artifact";
+import { describe, expect, it } from "@effect/vitest";
+import {
+  ARTIFACT_MAX_SOURCE_BYTES,
+  type ArtifactHead,
+  type ThreadArtifactSourceInput,
+} from "@t3tools/contracts/artifact";
+import { ArtifactId, EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Result from "effect/Result";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+
+import { AVAILABLE_CONNECTION_STATE, BearerConnectionTarget } from "../connection/model.ts";
+import * as EnvironmentRegistry from "../connection/registry.ts";
+import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import type { RpcSession } from "../rpc/session.ts";
 import {
   assembleArtifactDocument,
+  createArtifactEnvironmentAtoms,
   dismissArtifactProactiveOpen,
   jumpToLatestArtifactVersion,
   previousArtifactVersion,
@@ -140,4 +160,88 @@ describe("client-runtime/state/artifacts", () => {
     expect(parsed?.version).toBe(2);
     expect(readArtifactPublishToolOutput({ other: true })).toBeNull();
   });
+});
+
+describe("artifact queries", () => {
+  it.effect("refetches version history on publish and reads whole sources", () =>
+    Effect.gen(function* () {
+      const environmentId = EnvironmentId.make("artifact-environment");
+      const threadId = ThreadId.make("thread-1");
+      const artifactId = ArtifactId.make("dash");
+      const heads = yield* Queue.unbounded<number>();
+      let published = 1;
+      const sourceInputs: ThreadArtifactSourceInput[] = [];
+      const client = {
+        [WS_METHODS.threadArtifactsSubscribe]: () =>
+          Stream.fromQueue(heads).pipe(
+            Stream.map((version) => ({ threadId, artifacts: [makeHead("dash", version)] })),
+          ),
+        [WS_METHODS.threadArtifactsVersions]: () =>
+          Effect.sync(() => ({
+            threadId,
+            artifactId,
+            versions: Array.from(
+              { length: published },
+              (_, index) => makeHead("dash", published - index).latest,
+            ),
+            hasMore: false,
+          })),
+        [WS_METHODS.threadArtifactsReadSource]: (input: ThreadArtifactSourceInput) =>
+          Effect.sync(() => {
+            sourceInputs.push(input);
+            return { content: "" };
+          }),
+      };
+      const supervisor = {
+        target: new BearerConnectionTarget({ environmentId, label: "Test", connectionId: "test" }),
+        session: yield* SubscriptionRef.make(Option.some({ client } as unknown as RpcSession)),
+        state: yield* SubscriptionRef.make({
+          ...AVAILABLE_CONNECTION_STATE,
+          phase: "connected" as const,
+        }),
+      } as EnvironmentSupervisor.EnvironmentSupervisor["Service"];
+      const environmentRegistry = {
+        run: (_, effect) =>
+          Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        followStream: (_, stream) =>
+          Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+      } as EnvironmentRegistry.EnvironmentRegistry["Service"];
+      const atoms = createArtifactEnvironmentAtoms(
+        Atom.runtime(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry)),
+      );
+      const registry = AtomRegistry.make();
+      yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+
+      const versions = atoms.versionsQuery({ environmentId, input: { threadId, artifactId } });
+      const seen = () =>
+        AtomRegistry.toStream(registry, versions).pipe(
+          Stream.filterMap((result) =>
+            result._tag === "Success" && !result.waiting
+              ? Result.succeed(result.value.versions.length)
+              : Result.failVoid,
+          ),
+        );
+      yield* AtomRegistry.mount(registry, versions);
+      yield* Queue.offer(heads, 1);
+      expect(yield* seen().pipe(Stream.take(1), Stream.runCollect)).toEqual([1]);
+
+      for (const version of [2, 3]) {
+        published = version;
+        yield* Queue.offer(heads, version);
+        expect(
+          yield* seen().pipe(
+            Stream.filter((length) => length === version),
+            Stream.runHead,
+          ),
+        ).toEqual(Option.some(version));
+      }
+
+      yield* AtomRegistry.getResult(
+        registry,
+        atoms.readSourceQuery({ environmentId, input: { threadId, artifactId } }),
+        { suspendOnWaiting: true },
+      );
+      expect(sourceInputs.map((input) => input.limit)).toEqual([ARTIFACT_MAX_SOURCE_BYTES]);
+    }),
+  );
 });

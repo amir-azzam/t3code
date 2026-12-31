@@ -3345,6 +3345,7 @@ function UserMessageContent(props: UserMessageContentProps) {
         threadId: String(record.threadId),
         artifactId: String(record.artifactId),
         title: record.title,
+        version: record.artifactVersion,
       });
       return;
     }

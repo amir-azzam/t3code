@@ -138,6 +138,29 @@ describe("ArtifactShareService", () => {
     ),
   );
 
+  it.effect("reads an existing link without moving its version or expiry", () =>
+    runWithShares(
+      Effect.gen(function* () {
+        const shares = yield* ArtifactShareService.ArtifactShareService;
+        const artifacts = yield* ArtifactService.ArtifactService;
+        const { head } = yield* publish("# v1");
+        const created = yield* shares.create({ threadId, artifactId: head.id, version: 1 });
+        yield* publish("# v2", head.id);
+        yield* TestClock.adjust("10 days");
+
+        const read = yield* shares.getUrls({ shareId: created.share.shareId });
+        expect(read).toEqual(created);
+        expect((yield* shares.readPublic(created.token)).content).toBe("# v1");
+
+        yield* artifacts.setVisibility({ threadId, artifactId: head.id, hidden: true });
+        expect((yield* Effect.flip(shares.getUrls(created.share))).code).toBe("not_found");
+        yield* artifacts.setVisibility({ threadId, artifactId: head.id, hidden: false });
+        yield* TestClock.adjust("21 days");
+        expect((yield* Effect.flip(shares.getUrls(created.share))).code).toBe("not_found");
+      }),
+    ),
+  );
+
   it.effect("pauses while hidden and stops for good on revoke", () =>
     runWithShares(
       Effect.gen(function* () {

@@ -4,7 +4,9 @@ import {
   assembleArtifactDocument,
   findArtifactShare,
   jumpToLatestArtifactVersion,
+  pinnedArtifactSelection,
   previousArtifactVersion,
+  reachableArtifactShareUrls,
   resolveArtifactView,
   selectArtifactVersion,
   setArtifactPanelTab,
@@ -12,6 +14,7 @@ import {
   type ArtifactViewSelection,
 } from "@t3tools/client-runtime/state/artifacts";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import type { ArtifactShareUrl } from "@t3tools/contracts/artifactShare";
 import { ArtifactId } from "@t3tools/contracts/baseSchemas";
 import { artifactHasCompiledDocument } from "@t3tools/shared/artifact";
 import { htmlRenderThemeMessage } from "@t3tools/shared/htmlRender";
@@ -55,7 +58,9 @@ export function ArtifactScreen() {
     ? connection.value.httpBaseUrl.replace(/\/$/, "")
     : "";
 
-  const [selection, setSelection] = useState<ArtifactViewSelection | undefined>(undefined);
+  const [selection, setSelection] = useState<ArtifactViewSelection | undefined>(() =>
+    pinnedArtifactSelection(params.version),
+  );
   const [assembled, setAssembled] = useState<AssembledState | null>(null);
   const [mutating, setMutating] = useState(false);
 
@@ -74,6 +79,8 @@ export function ArtifactScreen() {
     ? findArtifactShare(sharesResult.value.shares, params.threadId, artifactId)
     : null;
   const [shareStatus, setShareStatus] = useState<string | null>(null);
+  /** The links to pick from, after Copy link or Share. */
+  const [shareUrls, setShareUrls] = useState<ReadonlyArray<ArtifactShareUrl>>([]);
 
   const listResult = useAtomValue(
     artifactEnvironment.subscribeList({
@@ -202,6 +209,16 @@ export function ArtifactScreen() {
     }
   };
 
+  const showShareUrls = (urls: ReadonlyArray<ArtifactShareUrl>) => {
+    const reachable = reachableArtifactShareUrls(urls);
+    setShareUrls(reachable);
+    setShareStatus(
+      reachable.length > 0
+        ? m(msg("Tap a link to copy it."))
+        : m(msg("No other device can open this link. Set up remote access first.")),
+    );
+  };
+
   // Creating is an upsert: an existing link keeps its address.
   const handleShare = async (version: number) => {
     setMutating(true);
@@ -215,14 +232,37 @@ export function ArtifactScreen() {
       { reportFailure: false },
     );
     setMutating(false);
-    const url = result._tag === "Success" ? result.value.urls[0]?.url : undefined;
-    if (url === undefined) {
+    if (result._tag !== "Success") {
+      setShareUrls([]);
       setShareStatus(m(msg("Could not share the artifact.")));
       return;
     }
+    showShareUrls(result.value.urls);
+    appAtomRegistry.refresh(sharesAtom);
+  };
+
+  // Reads the link as it is: its version and its expiry stay.
+  const handleShowLink = async () => {
+    if (!share) return;
+    setMutating(true);
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      artifactEnvironment.getShareUrls,
+      { environmentId: params.environmentId, input: { shareId: share.shareId } },
+      { reportFailure: false },
+    );
+    setMutating(false);
+    if (result._tag !== "Success") {
+      setShareUrls([]);
+      setShareStatus(m(msg("Could not copy the link.")));
+      return;
+    }
+    showShareUrls(result.value.urls);
+  };
+
+  const handleCopyUrl = (url: string) => {
     copyText(url);
     setShareStatus(m(msg`Link copied: ${{ url }}`));
-    appAtomRegistry.refresh(sharesAtom);
   };
 
   const handleStopSharing = async () => {
@@ -236,12 +276,20 @@ export function ArtifactScreen() {
     );
     setMutating(false);
     if (result._tag === "Success") {
+      setShareUrls([]);
       setShareStatus(m(msg("Stopped sharing")));
       appAtomRegistry.refresh(sharesAtom);
     } else {
       setShareStatus(m(msg("Could not stop sharing.")));
     }
   };
+
+  const reachLabel = (reach: ArtifactShareUrl["reach"]) =>
+    reach === "connect"
+      ? m(msg("Anyone"))
+      : reach === "tailnet"
+        ? m(msg("Tailnet"))
+        : m(msg("Local network"));
 
   const handleToggleHidden = async () => {
     if (!head) return;
@@ -336,13 +384,25 @@ export function ArtifactScreen() {
             </Text>
           </Pressable>
         ) : null}
-        {canShare ? (
-          <Pressable
-            disabled={mutating}
-            onPress={() => void handleShare(share?.version ?? resolved.selectedVersion)}
-          >
+        <Pressable
+          onPress={() => {
+            if (sourceData) copyText(sourceData.content);
+          }}
+        >
+          <Text color={colors.foreground} fontSize={12}>
+            {m(msg("Copy"))}
+          </Text>
+        </Pressable>
+        {share ? (
+          <Pressable disabled={mutating} onPress={() => void handleShowLink()}>
             <Text color={colors.primaryText} fontSize={12}>
-              {share ? m(msg("Copy link")) : m(msg("Share"))}
+              {m(msg("Copy link"))}
+            </Text>
+          </Pressable>
+        ) : canShare ? (
+          <Pressable disabled={mutating} onPress={() => void handleShare(resolved.selectedVersion)}>
+            <Text color={colors.primaryText} fontSize={12}>
+              {m(msg("Share"))}
             </Text>
           </Pressable>
         ) : null}
@@ -368,10 +428,17 @@ export function ArtifactScreen() {
       </View>
       <View layout={{ height: 1 }} style={{ background: colors.border }} />
       {shareStatus ? (
-        <View layout={{ padding: 12 }}>
+        <View layout={{ padding: 12, gap: 8 }}>
           <Text color={colors.muted} fontSize={12}>
             {shareStatus}
           </Text>
+          {shareUrls.map((entry) => (
+            <Pressable key={entry.url} onPress={() => handleCopyUrl(entry.url)}>
+              <Text color={colors.primaryText} fontSize={12}>
+                {`${reachLabel(entry.reach)} · ${entry.url}`}
+              </Text>
+            </Pressable>
+          ))}
         </View>
       ) : null}
 

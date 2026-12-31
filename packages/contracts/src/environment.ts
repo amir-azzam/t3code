@@ -283,6 +283,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   issueLinkedThreads: Schema.optionalKey(Schema.Boolean),
   /** Answers `guestShare.list`, the threads shared through a guest link. */
   guestShareList: Schema.optionalKey(Schema.Boolean),
+  /** Answers `artifactShares.list`, the artifacts shared through a public link. */
+  artifactShares: Schema.optionalKey(Schema.Boolean),
   /** `review.getDiffPreview` answers a group of `files`; older servers ignore the list. */
   reviewFileGroups: Schema.optionalKey(Schema.Boolean),
   /** Reads linked GitHub issues through `issues.summaries`. */

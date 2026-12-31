@@ -666,6 +666,12 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("guest link stop sharing revoke end access")],
   },
   {
+    id: "shared-artifacts",
+    title: msg("Shared artifacts"),
+    to: "/settings/access",
+    searchTerms: [msg("artifact public link stop sharing revoke expiry")],
+  },
+  {
     id: "workflows-beta",
     title: msg("Workflows"),
     to: "/settings/labs",

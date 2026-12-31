@@ -1,29 +1,41 @@
-import type {
-  ArtifactHead,
-  ArtifactKind,
-  ArtifactVendorAssetRef,
-  ArtifactVendorLib,
-  ArtifactVersion,
-  EnvironmentArtifactHead,
-  ThreadArtifactDocumentResult,
+import {
+  ARTIFACT_MAX_SOURCE_BYTES,
+  type ArtifactHead,
+  type ArtifactKind,
+  type ArtifactVendorAssetRef,
+  type ArtifactVendorLib,
+  type ArtifactVersion,
+  type EnvironmentArtifactHead,
+  type ThreadArtifactDocumentResult,
 } from "@t3tools/contracts/artifact";
 import {
   ARTIFACT_SHARE_READ_ROUTE,
   PUBLIC_ARTIFACT_MAX_CONTENT_BYTES,
   PublicArtifactReadResult,
   PublicArtifactSource,
+  type ArtifactSharesListResult,
   type ArtifactShareRecord,
+  type ArtifactShareUrl,
 } from "@t3tools/contracts/artifactShare";
-import type { ArtifactId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  sessionGrantsScope,
+  type AuthSessionState,
+} from "@t3tools/contracts/auth";
+import type { ArtifactId, EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
   artifactDownloadFileName,
   assembleArtifactHtml,
   parseArtifactShareUrl,
 } from "@t3tools/shared/artifact";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import type * as Atom from "effect/reactivity/Atom";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
+import type { EnvironmentPresentation } from "../connection/presentation.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
   createEnvironmentRpcCommand,
@@ -34,11 +46,16 @@ import {
 export function createArtifactEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {
+  const subscribeList = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+    label: "environment-stream:artifacts:list",
+    tag: WS_METHODS.threadArtifactsSubscribe,
+  });
+  const readSource = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:artifacts:source",
+    tag: WS_METHODS.threadArtifactsReadSource,
+  });
   return {
-    subscribeList: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
-      label: "environment-stream:artifacts:list",
-      tag: WS_METHODS.threadArtifactsSubscribe,
-    }),
+    subscribeList,
     subscribeEnvironmentList: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-stream:artifacts:environment-list",
       tag: WS_METHODS.environmentArtifactsSubscribe,
@@ -54,11 +71,26 @@ export function createArtifactEnvironmentAtoms<R, E>(
     versionsQuery: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:artifacts:versions",
       tag: WS_METHODS.threadArtifactsVersions,
+      // The list stream reports every publish, restore and rollback; history follows it.
+      refreshTrigger: ({ environmentId, input }) => {
+        const list = subscribeList({
+          environmentId,
+          input: { threadId: input.threadId, includeHidden: true },
+        });
+        return Atom.make((get) => {
+          const head = Option.getOrUndefined(AsyncResult.value(get(list)))?.artifacts.find(
+            (entry) => entry.id === input.artifactId,
+          );
+          return head ? `${head.latest.version}:${head.versionCount}` : null;
+        });
+      },
     }),
-    readSourceQuery: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:artifacts:source",
-      tag: WS_METHODS.threadArtifactsReadSource,
-    }),
+    /** Reads the whole source, so Source view, Copy and Download never cut it short. */
+    readSourceQuery: (target: Parameters<typeof readSource>[0]) =>
+      readSource({
+        environmentId: target.environmentId,
+        input: { limit: ARTIFACT_MAX_SOURCE_BYTES, ...target.input },
+      }),
     readDocumentQuery: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:artifacts:document",
       tag: WS_METHODS.threadArtifactsReadDocument,
@@ -78,6 +110,10 @@ export function createArtifactEnvironmentAtoms<R, E>(
     listSharesQuery: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:artifacts:shares",
       tag: WS_METHODS.artifactSharesList,
+    }),
+    getShareUrls: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:artifacts:share-urls",
+      tag: WS_METHODS.artifactSharesGetUrls,
     }),
     createShare: createEnvironmentRpcCommand(runtime, {
       label: "environment-command:artifacts:create-share",
@@ -141,6 +177,15 @@ export function resolveArtifactView(
     activeTab: current.activeTab,
     dismissed: current.dismissed,
   };
+}
+
+/** The selection for a viewer opened at one version, such as from a sent `&` chip. */
+export function pinnedArtifactSelection(
+  version: number | undefined,
+): ArtifactViewSelection | undefined {
+  return version === undefined
+    ? undefined
+    : { ...DEFAULT_ARTIFACT_VIEW_SELECTION, mode: "pinned", pinnedVersion: version };
 }
 
 export function selectArtifactVersion(
@@ -360,6 +405,81 @@ export function findArtifactShare(
   return (
     shares.find((share) => share.threadId === threadId && share.artifactId === artifactId) ?? null
   );
+}
+
+/** The links another device can open. A loopback link only works on the server's own computer. */
+export function reachableArtifactShareUrls(
+  urls: ReadonlyArray<ArtifactShareUrl>,
+): ReadonlyArray<ArtifactShareUrl> {
+  return urls.filter((entry) => entry.reach !== "local");
+}
+
+/** An artifact with a public link that still works, on one of several environments. */
+export interface SharedArtifact extends ArtifactShareRecord {
+  readonly key: string;
+  readonly environmentId: EnvironmentId;
+  readonly environmentLabel: string;
+  readonly canStop: boolean;
+}
+
+export interface SharedArtifacts {
+  readonly artifacts: ReadonlyArray<SharedArtifact>;
+  /** Connected environments whose links could not be read. */
+  readonly failed: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly label: string }>;
+}
+
+/** The public artifact links of several environments as one list, for Settings. */
+export function createSharedArtifactsAtom(input: {
+  readonly presentationsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, EnvironmentPresentation>>;
+  readonly sessionStateAtom: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<AsyncResult.AsyncResult<AuthSessionState, unknown>>;
+  readonly listShares: (target: {
+    readonly environmentId: EnvironmentId;
+    readonly input: {};
+  }) => Atom.Atom<AsyncResult.AsyncResult<ArtifactSharesListResult, unknown>>;
+}): (environmentIds: ReadonlyArray<EnvironmentId>) => Atom.Atom<SharedArtifacts> {
+  const family = Atom.family((ids: string) =>
+    Atom.make((get): SharedArtifacts => {
+      const presentations = get(input.presentationsAtom);
+      const artifacts: SharedArtifact[] = [];
+      const failed: Array<SharedArtifacts["failed"][number]> = [];
+      for (const environmentId of JSON.parse(ids) as ReadonlyArray<EnvironmentId>) {
+        const presentation = presentations.get(environmentId);
+        if (
+          presentation === undefined ||
+          !presentation.entry.enabled ||
+          presentation.connection.phase !== "connected" ||
+          presentation.serverConfig?.environment.capabilities.artifactShares !== true
+        ) {
+          continue;
+        }
+        const session = AsyncResult.getOrElse(
+          get(input.sessionStateAtom(environmentId)),
+          () => null,
+        );
+        if (session === null || !sessionGrantsScope(session, AuthOrchestrationReadScope)) continue;
+        const { label } = presentation.entry.target;
+        const result = get(input.listShares({ environmentId, input: {} }));
+        if (result._tag === "Failure") {
+          failed.push({ environmentId, label });
+          continue;
+        }
+        const canStop = sessionGrantsScope(session, AuthOrchestrationOperateScope);
+        for (const share of AsyncResult.getOrElse(result, () => null)?.shares ?? []) {
+          artifacts.push({
+            ...share,
+            key: `${environmentId}:${share.shareId}`,
+            environmentId,
+            environmentLabel: label,
+            canStop,
+          });
+        }
+      }
+      return { artifacts, failed };
+    }).pipe(Atom.withLabel(`client:shared-artifacts:${ids}`)),
+  );
+  return (environmentIds) => family(JSON.stringify(environmentIds));
 }
 
 const decodeSharedArtifact = Schema.decodeUnknownSync(PublicArtifactReadResult);

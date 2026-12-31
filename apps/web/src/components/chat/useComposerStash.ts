@@ -270,6 +270,20 @@ export function useComposerStash(input: {
       });
       return;
     }
+    // An artifact chip only imports on the machine that holds the artifact, linked or not.
+    if (
+      menuEntry.records?.some((candidate) => {
+        const record = asKnownContextRecord(candidate);
+        return record?.kind === "artifact" && record.environmentId !== environmentId;
+      })
+    ) {
+      toastManager.add({
+        type: "error",
+        title: m(msg("Stashed artifact mentions belong to another environment")),
+        description: m(msg("Restore this prompt in the environment that has those artifacts.")),
+      });
+      return;
+    }
     if (refuseRestoreDuringQuestion(menuEntry)) return;
     // Taking the entry now would leave its images nowhere to land once they finish saving.
     const savingImages = usePromptStashStore

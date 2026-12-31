@@ -133,6 +133,8 @@ export type ArtifactSurface = {
   kind: "artifact";
   artifactId: string;
   title?: string;
+  /** The version this open asked for. Not persisted: a reload shows the latest. */
+  version?: number;
 };
 
 export type ThreadSurface = { id: `thread:${string}`; kind: "thread"; threadId: ThreadId };
@@ -289,7 +291,10 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     target: { environmentId: string; runId: string; title: string },
   ) => void;
-  openArtifact: (ref: ScopedThreadRef, target: { artifactId: string; title?: string }) => void;
+  openArtifact: (
+    ref: ScopedThreadRef,
+    target: { artifactId: string; title?: string; version?: number },
+  ) => void;
   openArtifactProactive: (
     ref: ScopedThreadRef,
     target: { artifactId: string; title?: string },
@@ -1390,6 +1395,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               kind: "artifact",
               artifactId: target.artifactId,
               ...(target.title ? { title: target.title } : {}),
+              ...(target.version !== undefined ? { version: target.version } : {}),
             };
             const next = upsertSurface(current, surface);
             return target.title

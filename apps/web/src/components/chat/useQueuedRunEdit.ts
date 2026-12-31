@@ -110,6 +110,7 @@ const isOwnedByEditDraft = (
 ) => {
   switch (asKnownContextRecord(record)?.kind) {
     case "thread":
+    case "artifact":
     case "environment":
     case "terminal":
     case "review-comment":

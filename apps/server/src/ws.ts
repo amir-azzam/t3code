@@ -4137,6 +4137,7 @@ const layerWsRpc = (
               "artifact.id": input.artifactId,
             }).pipe(Effect.andThen(artifactShares.create(input))),
           [WS_METHODS.artifactSharesList]: () => artifactShares.list,
+          [WS_METHODS.artifactSharesGetUrls]: (input) => artifactShares.getUrls(input),
           [WS_METHODS.artifactSharesRevoke]: (input) => artifactShares.revoke(input),
           [WS_METHODS.guestShareCreate]: (input) =>
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(

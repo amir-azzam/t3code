@@ -147,6 +147,7 @@ import {
   NetworkAccessDescription,
 } from "./AuthorizedClientsSettings";
 import { useSettingsScope } from "./SettingsScopeContext";
+import { SharedArtifactsSettings } from "./SharedArtifactsSettings";
 import { SharedThreadsSettings } from "./SharedThreadsSettings";
 import { ACCESS_SETTINGS_SECTION_ID, AccessSettingsSection } from "./AccessSettingsSection";
 import {
@@ -1197,7 +1198,10 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             />
           ) : null}
           {accessEnvironment?.connection.phase === "connected" ? (
-            <SharedThreadsSettings environmentId={accessEnvironmentId} />
+            <>
+              <SharedThreadsSettings environmentId={accessEnvironmentId} />
+              <SharedArtifactsSettings environmentId={accessEnvironmentId} />
+            </>
           ) : null}
           <SettingsSection
             {...searchableSetting("connections-environment")}

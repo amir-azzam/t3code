@@ -28,23 +28,29 @@ import {
   MoonIcon,
   SunIcon,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
+import ChatMarkdown from "~/components/ChatMarkdown";
+import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { useTheme } from "~/hooks/useTheme";
+import { ReadOnlySourcePreview } from "../files/AttachmentFilePreview";
 import { Button } from "../ui/button";
 import { downloadTextFile } from "./downloadTextFile";
 
-let capturedToken: string | null = null;
+// Anyone can write a shared artifact, so its Markdown loads no URL and its links are text.
+const SHARED_MARKDOWN: MarkdownExtensions = { inert: true };
 
-/** The token travels in the URL hash, so it never reaches a server log. Read it once. */
-function takeShareToken(): string {
-  if (capturedToken === null) {
-    capturedToken = window.location.hash.slice(1);
-    window.history.replaceState(window.history.state, "", window.location.pathname);
-  }
-  return capturedToken;
+/**
+ * The token stays in the URL hash, which never reaches a server log, so a reload still works.
+ * Pasting another share link into the tab changes only the hash.
+ */
+const readShareToken = () => window.location.hash.slice(1);
+
+function subscribeShareToken(onChange: () => void) {
+  window.addEventListener("hashchange", onChange);
+  return () => window.removeEventListener("hashchange", onChange);
 }
 
 type Loaded =
@@ -77,8 +83,12 @@ async function loadSharedArtifact(shareUrl: string, signal: AbortSignal): Promis
 }
 
 export function SharedArtifactPage() {
+  const token = useSyncExternalStore(subscribeShareToken, readShareToken);
+  return <SharedArtifactView key={token} token={token} />;
+}
+
+function SharedArtifactView({ token }: { readonly token: string }) {
   const gt = useGT();
-  const [token] = useState(takeShareToken);
   const shareUrl = `${window.location.origin}${ARTIFACT_SHARE_PAGE_ROUTE}#${token}`;
   const [loaded, setLoaded] = useState<Loaded>({ status: "loading" });
   const [showSource, setShowSource] = useState(false);
@@ -122,7 +132,8 @@ export function SharedArtifactPage() {
   }
 
   const { artifact, html } = loaded;
-  const sourceOnly = html === null;
+  const isMarkdown = artifact.kind === "markdown";
+  const sourceOnly = html === null && !isMarkdown;
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background text-foreground">
@@ -229,7 +240,7 @@ export function SharedArtifactPage() {
           </Button>
         </div>
       </header>
-      <main className="min-h-0 flex-1 overflow-hidden">
+      <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {html !== null && !showSource ? (
           <iframe
             ref={frameRef}
@@ -241,16 +252,25 @@ export function SharedArtifactPage() {
             }
             className="block h-full w-full border-0 bg-background"
           />
+        ) : isMarkdown && !showSource ? (
+          <div className="min-h-0 flex-1 overflow-auto p-5">
+            <ChatMarkdown
+              cwd={undefined}
+              text={artifact.content}
+              parseRawHtml={false}
+              extensions={SHARED_MARKDOWN}
+            />
+          </div>
         ) : (
-          <pre
-            className={
-              artifact.kind === "markdown"
-                ? "h-full overflow-auto p-5 font-sans text-sm leading-6 whitespace-pre-wrap"
-                : "h-full overflow-auto p-4 font-mono text-xs leading-5"
-            }
-          >
-            {artifact.content}
-          </pre>
+          <ReadOnlySourcePreview
+            name={artifactDownloadFileName(
+              artifact.title,
+              artifact.kind,
+              "source",
+              artifact.language,
+            )}
+            text={artifact.content}
+          />
         )}
       </main>
     </div>

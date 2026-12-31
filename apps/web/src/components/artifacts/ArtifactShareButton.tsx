@@ -5,7 +5,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { ArtifactShareReach, ArtifactShareUrl } from "@t3tools/contracts/artifactShare";
-import type { ArtifactId } from "@t3tools/contracts/baseSchemas";
+import type { ArtifactId, ArtifactShareId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { CheckIcon, CopyIcon, Share2Icon } from "lucide-react";
@@ -34,10 +34,10 @@ interface ArtifactShareProps {
 
 export function ArtifactShareButton(props: ArtifactShareProps) {
   const gt = useGT();
-  const canShare = useAtomValue(
-    artifactEnvironment.createShare.permissionAtom(props.threadRef.environmentId),
-  );
-  if (!canShare) return null;
+  const { environmentId } = props.threadRef;
+  const canShare = useAtomValue(artifactEnvironment.createShare.permissionAtom(environmentId));
+  const canRevoke = useAtomValue(artifactEnvironment.revokeShare.permissionAtom(environmentId));
+  if (!canShare && !canRevoke) return null;
   return (
     <Popover>
       <PopoverTrigger
@@ -48,23 +48,27 @@ export function ArtifactShareButton(props: ArtifactShareProps) {
         }
       />
       <PopoverPopup align="end" width="lg">
-        <ArtifactSharePanel {...props} />
+        <ArtifactSharePanel {...props} canShare={canShare} canRevoke={canRevoke} />
       </PopoverPopup>
     </Popover>
   );
 }
 
-function ArtifactSharePanel({ threadRef, artifactId, version }: ArtifactShareProps) {
+function ArtifactSharePanel({
+  threadRef,
+  artifactId,
+  version,
+  canShare,
+  canRevoke,
+}: ArtifactShareProps & { readonly canShare: boolean; readonly canRevoke: boolean }) {
   const gt = useGT();
   const m = useMessages();
   const shares = useEnvironmentQuery(
     artifactEnvironment.listSharesQuery({ environmentId: threadRef.environmentId, input: {} }),
   );
   const createShare = useAtomCommand(artifactEnvironment.createShare, { reportFailure: false });
+  const getShareUrls = useAtomCommand(artifactEnvironment.getShareUrls, { reportFailure: false });
   const revokeShare = useAtomCommand(artifactEnvironment.revokeShare, { reportFailure: false });
-  const canRevoke = useAtomValue(
-    artifactEnvironment.revokeShare.permissionAtom(threadRef.environmentId),
-  );
   const { copyToClipboard, isCopied } = useCopyToClipboard();
   const [urls, setUrls] = useState<ReadonlyArray<ArtifactShareUrl>>([]);
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
@@ -78,25 +82,40 @@ function ArtifactSharePanel({ threadRef, artifactId, version }: ArtifactSharePro
     copyToClipboard(url);
   };
 
-  // Creating is an upsert: an existing link keeps its address.
-  const publish = async (sharedVersion: number) => {
+  const showLinks = async (
+    request: ReturnType<typeof createShare> | ReturnType<typeof getShareUrls>,
+    fallbackError: string,
+  ) => {
     setBusy(true);
     setError(null);
-    const result = await createShare({
-      environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId, artifactId, version: sharedVersion },
-    });
+    const result = await request;
     setBusy(false);
+    shares.refresh();
     if (result._tag === "Success") {
       setUrls(result.value.urls);
       const best = result.value.urls[0];
       if (best) copy(best.url);
-      shares.refresh();
     } else if (!isAtomCommandInterrupted(result)) {
       const failure = squashAtomCommandFailure(result);
-      setError(failure instanceof Error ? failure.message : gt`Could not share the artifact.`);
+      setError(failure instanceof Error ? failure.message : fallbackError);
     }
   };
+
+  // Publishing sets the version and restarts the 30 days; a live link keeps its address.
+  const publish = () =>
+    showLinks(
+      createShare({
+        environmentId: threadRef.environmentId,
+        input: { threadId: threadRef.threadId, artifactId, version },
+      }),
+      gt`Could not share the artifact.`,
+    );
+
+  const copyLink = (shareId: ArtifactShareId) =>
+    showLinks(
+      getShareUrls({ environmentId: threadRef.environmentId, input: { shareId } }),
+      gt`Could not copy the link.`,
+    );
 
   const stop = async () => {
     if (!share) return;
@@ -119,7 +138,9 @@ function ArtifactSharePanel({ threadRef, artifactId, version }: ArtifactSharePro
       <p className="text-muted-foreground text-sm">
         {share
           ? gt`Anyone with the link can read v${share.version}. The link expires ${new Date(share.expiresAt).toLocaleDateString()}.`
-          : gt`Anyone with the link can read v${version} for 30 days.`}
+          : canShare
+            ? gt`Anyone with the link can read v${version} for 30 days.`
+            : gt`This artifact is not shared.`}
       </p>
       {urls.map((entry) => (
         <div key={entry.url} className="flex items-center gap-2">
@@ -155,18 +176,20 @@ function ArtifactSharePanel({ threadRef, artifactId, version }: ArtifactSharePro
             <T>Stop sharing</T>
           </Button>
         ) : null}
-        {share && share.version !== version ? (
-          <Button size="xs" variant="outline" disabled={busy} onClick={() => void publish(version)}>
+        {share && canShare && share.version !== version ? (
+          <Button size="xs" variant="outline" disabled={busy} onClick={() => void publish()}>
             {gt`Update link to v${version}`}
           </Button>
         ) : null}
-        <Button
-          size="xs"
-          disabled={busy || shares.isPending}
-          onClick={() => void publish(share?.version ?? version)}
-        >
-          {share ? gt`Copy link` : gt`Create link`}
-        </Button>
+        {share ? (
+          <Button size="xs" disabled={busy} onClick={() => void copyLink(share.shareId)}>
+            <T>Copy link</T>
+          </Button>
+        ) : canShare ? (
+          <Button size="xs" disabled={busy || shares.isPending} onClick={() => void publish()}>
+            <T>Create link</T>
+          </Button>
+        ) : null}
       </div>
     </div>
   );

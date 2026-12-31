@@ -61,6 +61,10 @@ export const ArtifactShareCreateResult = Schema.Struct({
 });
 export type ArtifactShareCreateResult = typeof ArtifactShareCreateResult.Type;
 
+/** Reads an existing share's links. It never changes the published version or the expiry. */
+export const ArtifactShareGetUrlsInput = Schema.Struct({ shareId: ArtifactShareId });
+export type ArtifactShareGetUrlsInput = typeof ArtifactShareGetUrlsInput.Type;
+
 export const ArtifactSharesListResult = Schema.Struct({
   shares: Schema.Array(ArtifactShareRecord),
 });

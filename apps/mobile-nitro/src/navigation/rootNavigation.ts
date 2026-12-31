@@ -479,6 +479,14 @@ export function openAppLink(link: AppLink): void {
       );
       return;
     }
+    case "artifact-import":
+      showDetailInTab(
+        hasTab("Chats") ? "Chats" : "SettingsTab",
+        { name: "ImportArtifact", params: { url: link.url } },
+        [],
+        (route) => route.name === "ImportArtifact" && routeParams(route).url === link.url,
+      );
+      return;
     case "new-chat":
       beginNewChat();
       if (link.promptSearch) {

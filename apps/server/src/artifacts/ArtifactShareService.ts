@@ -5,6 +5,7 @@ import {
   ArtifactShareError,
   type ArtifactShareCreateInput,
   type ArtifactShareCreateResult,
+  type ArtifactShareGetUrlsInput,
   type ArtifactShareRevokeInput,
   type ArtifactSharesListResult,
   type ArtifactShareUrl,
@@ -40,6 +41,10 @@ export class ArtifactShareService extends Context.Service<
       input: ArtifactShareCreateInput,
     ) => Effect.Effect<ArtifactShareCreateResult, ArtifactShareError>;
     readonly list: Effect.Effect<ArtifactSharesListResult, ArtifactShareError>;
+    /** The links of a live share, without republishing it. */
+    readonly getUrls: (
+      input: ArtifactShareGetUrlsInput,
+    ) => Effect.Effect<ArtifactShareCreateResult, ArtifactShareError>;
     readonly revoke: (input: ArtifactShareRevokeInput) => Effect.Effect<void, ArtifactShareError>;
     /** What an anonymous holder of the token gets. Every refusal looks the same. */
     readonly readPublic: (
@@ -111,8 +116,10 @@ const make = Effect.gen(function* () {
     const connector = yield* managedEndpoint.inspectConnector;
     const direct = yield* directEndpoints.resolve();
     // Built from this server's own addresses, never from a request's Host header.
+    // A tunnel with no ready connection would hand out a link nobody can open.
+    const connectReady = (connector?.readyConnections ?? 0) > 0;
     const bases = [
-      ...(connector?.hostname
+      ...(connectReady && connector?.hostname
         ? [{ reach: "connect" as const, base: `https://${connector.hostname}` }]
         : []),
       ...direct.map((endpoint) => ({ reach: endpoint.kind, base: endpoint.httpBaseUrl })),
@@ -127,6 +134,33 @@ const make = Effect.gen(function* () {
       if (!urls.has(url)) urls.set(url, { reach, url });
     }
     return [...urls.values()];
+  });
+
+  /** The share record plus its signed token and links. */
+  const shareResult = Effect.fn("ArtifactShareService.shareResult")(function* (
+    row: ShareRow,
+    source: Pick<ArtifactShareCreateResult["share"], "title" | "kind">,
+  ) {
+    const shareId = ArtifactShareId.make(row.share_id);
+    const signature = yield* signer
+      .sign(signatureInput(shareId))
+      .pipe(Effect.mapError((cause) => storageError("Failed to sign the artifact share.", cause)));
+    const token = `${shareId}.${signature}`;
+    return {
+      share: {
+        shareId,
+        threadId: ThreadId.make(row.thread_id),
+        artifactId: ArtifactId.make(row.artifact_id),
+        version: row.version,
+        title: source.title,
+        kind: source.kind,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+        expiresAt: row.expires_at,
+      },
+      token,
+      urls: yield* shareUrls(token),
+    } satisfies ArtifactShareCreateResult;
   });
 
   const create = Effect.fn("ArtifactShareService.create")(function* (
@@ -172,27 +206,29 @@ const make = Effect.gen(function* () {
         expires_at = excluded.expires_at
       RETURNING *
     `.pipe(Effect.mapError((cause) => storageError("Failed to save the artifact share.", cause)));
-    const row = rows[0]!;
-    const shareId = ArtifactShareId.make(row.share_id);
-    const signature = yield* signer
-      .sign(signatureInput(shareId))
-      .pipe(Effect.mapError((cause) => storageError("Failed to sign the artifact share.", cause)));
-    const token = `${shareId}.${signature}`;
-    return {
-      share: {
-        shareId,
-        threadId: input.threadId,
-        artifactId: input.artifactId,
+    return yield* shareResult(rows[0]!, source);
+  });
+
+  const getUrls = Effect.fn("ArtifactShareService.getUrls")(function* (
+    input: ArtifactShareGetUrlsInput,
+  ) {
+    const rows = yield* sql<ShareRow>`
+      SELECT * FROM artifact_shares WHERE share_id = ${input.shareId}
+    `.pipe(Effect.mapError((cause) => storageError("Failed to read the artifact share.", cause)));
+    const row = rows[0];
+    const now = DateTime.formatIso(yield* DateTime.now);
+    if (!row || row.expires_at <= now) return yield* unavailable();
+    if (!(yield* isShareable(row.thread_id, row.artifact_id))) return yield* unavailable();
+    // Refuses a rolled back version.
+    const source = yield* artifacts
+      .readSource({
+        threadId: ThreadId.make(row.thread_id),
+        artifactId: ArtifactId.make(row.artifact_id),
         version: row.version,
-        title: source.title,
-        kind: source.kind,
-        createdAt: row.created_at,
-        updatedAt: row.updated_at,
-        expiresAt: row.expires_at,
-      },
-      token,
-      urls: yield* shareUrls(token),
-    } satisfies ArtifactShareCreateResult;
+        limit: 1,
+      })
+      .pipe(Effect.mapError(fromArtifactError));
+    return yield* shareResult(row, source);
   });
 
   const list = Effect.gen(function* () {
@@ -304,7 +340,14 @@ const make = Effect.gen(function* () {
     return { head: published.head } satisfies ThreadArtifactImportResult;
   });
 
-  return ArtifactShareService.of({ create, list, revoke, readPublic, importIntoThread });
+  return ArtifactShareService.of({
+    create,
+    list,
+    getUrls,
+    revoke,
+    readPublic,
+    importIntoThread,
+  });
 });
 
 export const layer = Layer.effect(ArtifactShareService, make);

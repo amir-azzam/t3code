@@ -2,7 +2,9 @@ import * as NodeModule from "node:module";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { NavigationState } from "@react-navigation/native";
+import { buildArtifactImportAppLink } from "@t3tools/shared/artifact";
 import {
+  ARTIFACT_IMPORT_LINK_PATH,
   consumeInitialAppURL,
   FILE_PATH_LINK_PARAM,
   findLinkedRoute,
@@ -177,6 +179,26 @@ describe("takeCachedAndroidNotificationPath", () => {
     ).toBeUndefined();
     expect(other.clearInitialURL).not.toHaveBeenCalled();
     expect(newer.clearInitialURL).not.toHaveBeenCalled();
+  });
+});
+
+describe("artifact import links", () => {
+  const { getStateFromPath } = NodeModule.createRequire(
+    NodeModule.createRequire(import.meta.url).resolve("@react-navigation/native/package.json"),
+  )("@react-navigation/core") as {
+    readonly getStateFromPath: typeof import("@react-navigation/native").getStateFromPath;
+  };
+  const screens = { ImportArtifact: ARTIFACT_IMPORT_LINK_PATH, NotFound: "*" };
+
+  it("opens the import screen with the whole share link", () => {
+    const shareUrl = "https://host.example/shared-artifact#share.signature";
+    const link = buildArtifactImportAppLink(shareUrl);
+    const path = link.replace("t3code://", "");
+
+    expect(shouldHandleAppLink(link, false)).toBe(true);
+    expect(getStateFromPath(path, { screens })?.routes).toEqual([
+      expect.objectContaining({ name: "ImportArtifact", params: { url: shareUrl } }),
+    ]);
   });
 });
 

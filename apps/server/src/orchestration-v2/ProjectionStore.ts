@@ -4725,6 +4725,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                         WHERE v.thread_id = ${event.payload.sourceThreadId}
                           AND (
                             v.anchor_run_id IS NULL
+                            -- Inherited from an earlier fork: its run belongs to that thread.
+                            OR r.run_id IS NULL
                             OR (
                               r.ordinal <= COALESCE(
                                 (
@@ -4760,7 +4762,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                           AND (v.anchor_run_id IS NULL OR r.run_id IS NULL OR r.status <> 'rolled_back')
                       `,
                 );
-                // Artifacts hidden in the source stay hidden in the fork.
+                // Artifacts hidden in the source stay hidden in the fork. Only copied ones:
+                // one made after the fork point must not hide a later artifact with its id.
                 writes.push(sql`
                   INSERT OR IGNORE INTO orchestration_v2_projection_artifact_visibility (
                     thread_id, artifact_id, hidden_at, updated_seq
@@ -4768,6 +4771,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   SELECT ${event.payload.targetThreadId}, artifact_id, hidden_at, updated_seq
                   FROM orchestration_v2_projection_artifact_visibility
                   WHERE thread_id = ${event.payload.sourceThreadId}
+                    AND artifact_id IN (
+                      SELECT artifact_id
+                      FROM orchestration_v2_projection_artifact_versions
+                      WHERE thread_id = ${event.payload.targetThreadId}
+                    )
                 `);
               }
               break;

@@ -1,4 +1,5 @@
 import {
+  ARTIFACT_MAX_SOURCE_BYTES,
   ArtifactError,
   type ArtifactEdit,
   type ArtifactKind,
@@ -13,7 +14,6 @@ import {
 import { injectHtmlRenderBootstrap } from "@t3tools/shared/htmlRender";
 import * as Effect from "effect/Effect";
 
-export const ARTIFACT_MAX_SOURCE_BYTES = 2 * 1024 * 1024;
 const ARTIFACT_ALLOWED_REACT_IMPORTS = new Set<string>([
   "react",
   "react-dom",

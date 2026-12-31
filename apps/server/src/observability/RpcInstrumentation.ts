@@ -149,6 +149,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.threadArtifactsImport]: "artifacts",
   [WS_METHODS.artifactSharesCreate]: "artifacts",
   [WS_METHODS.artifactSharesList]: "artifacts",
+  [WS_METHODS.artifactSharesGetUrls]: "artifacts",
   [WS_METHODS.artifactSharesRevoke]: "artifacts",
   [WS_METHODS.scheduledTasksUpsert]: "scheduledTasks",
   [WS_METHODS.scheduledTasksSetEnabled]: "scheduledTasks",

@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ArtifactId, EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
 import { toKindScopedComposerContextId } from "@t3tools/shared/composerContextReferences";
 import { expect, it, vi } from "vite-plus/test";
@@ -434,6 +434,61 @@ it("keeps a stashed thread mention from an unlinked environment in the stash", a
     "Compare with the other thread",
   ]);
   expect(promptRef.current).toBe("");
+  expect(importContextRecords).not.toHaveBeenCalled();
+});
+
+it("keeps a stashed artifact mention for the environment that has the artifact", async () => {
+  const target = DraftId.make("stash-foreign-artifact");
+  using _draft = {
+    [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
+  };
+  using _stash = {
+    [Symbol.dispose]: () => {
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  const environmentId = EnvironmentId.make("other-env");
+  const foreignArtifact = {
+    version: 1 as const,
+    kind: "artifact" as const,
+    contextId: toKindScopedComposerContextId("artifact", "foreign"),
+    label: "Foreign artifact",
+    title: "Foreign artifact",
+    environmentId,
+    threadId: ThreadId.make("foreign-thread"),
+    artifactId: ArtifactId.make("foreign"),
+    artifactVersion: 1,
+    artifactKind: "markdown" as const,
+  };
+  const promptRef = { current: "Compare with that artifact" };
+  const importContextRecords = vi.fn(() => new Map());
+  await using screen = await render(
+    <ToastProvider timeout={0}>
+      <RestoreHarness
+        input={{
+          ...queuedEditInput(target, promptRef),
+          // A linked machine can read threads there, but not attach its artifacts.
+          linkedEnvironments: new Map([[environmentId, "Other"]]),
+          composerThreadContexts: [foreignArtifact],
+          importContextRecords,
+        }}
+      />
+    </ToastProvider>,
+  );
+
+  await act(pressStashShortcut);
+  await vi.waitFor(() => expect(promptRef.current).toBe(""));
+  await act(() => {
+    screen.container.querySelector("button")!.click();
+  });
+
+  await vi.waitFor(() => {
+    expect(document.body.textContent).toContain(
+      "Stashed artifact mentions belong to another environment",
+    );
+  });
+  expect(usePromptStashStore.getState().entries).toHaveLength(1);
   expect(importContextRecords).not.toHaveBeenCalled();
 });
 

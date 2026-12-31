@@ -1,11 +1,10 @@
 import * as NodeOS from "node:os";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { ArtifactId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ArtifactId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
@@ -144,68 +143,5 @@ describe("ArtifactService", () => {
           }).pipe(Effect.provide(layer));
         }),
       ).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("isolates forked child artifacts when the parent thread later rewinds", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const layer = yield* makeTestLayer;
-        yield* Effect.gen(function* () {
-          const artifacts = yield* ArtifactService.ArtifactService;
-          const sql = yield* SqlClient.SqlClient;
-          const parentId = ThreadId.make("thread-parent");
-          const childId = ThreadId.make("thread-child");
-          const run1 = RunId.make("run-1");
-          const run2 = RunId.make("run-2");
-
-          // Insert minimal run rows so rewind filtering can observe run ordinals & status
-          yield* sql`
-            INSERT INTO orchestration_v2_projection_runs (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
-            VALUES
-              (${run1}, ${parentId}, 1, 'claudeAgent', 'completed', '2026-12-30T00:00:00.000Z', '{}'),
-              (${run2}, ${parentId}, 2, 'claudeAgent', 'completed', '2026-12-30T00:01:00.000Z', '{}')
-          `;
-
-          const v1 = yield* artifacts.publish({
-            threadId: parentId,
-            kind: "markdown",
-            title: "Spec",
-            content: "# v1",
-            runId: run1,
-            allowLocalPath: false,
-          });
-          yield* artifacts.publish({
-            threadId: parentId,
-            id: v1.head.id,
-            kind: "markdown",
-            title: "Spec",
-            content: "# v2",
-            runId: run2,
-            allowLocalPath: false,
-          });
-
-          // Fork child at run 2
-          yield* artifacts.copyForFork({
-            sourceThreadId: parentId,
-            targetThreadId: childId,
-            throughRunOrdinal: 2,
-          });
-
-          // Parent rewinds run 2
-          yield* sql`
-            UPDATE orchestration_v2_projection_runs
-            SET status = 'rolled_back'
-            WHERE thread_id = ${parentId} AND run_id = ${run2}
-          `;
-
-          const parentList = yield* artifacts.list({ threadId: parentId });
-          expect(parentList.artifacts[0]?.latest.version).toBe(1);
-
-          // Child still sees v2 unaffected by parent's later rewind
-          const childList = yield* artifacts.list({ threadId: childId });
-          expect(childList.artifacts[0]?.latest.version).toBe(2);
-        }).pipe(Effect.provide(layer));
-      }),
-    ).pipe(Effect.provide(NodeServices.layer)),
   );
 });

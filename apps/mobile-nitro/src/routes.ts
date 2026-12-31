@@ -173,7 +173,11 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly threadId: ThreadId;
     readonly artifactId: string;
     readonly title: string;
+    /** Opens pinned to this version. */
+    readonly version?: number;
   };
+  /** Copies an artifact from a share link into a thread. */
+  ImportArtifact: { readonly url?: string } | undefined;
   /** Environment-wide artifacts list. */
   ArtifactsList: {
     readonly environmentId: EnvironmentId;

@@ -1893,6 +1893,7 @@ export const Composer = memo(function Composer(props: {
         threadId: record.threadId,
         artifactId: record.artifactId,
         title: record.title,
+        version: record.artifactVersion,
       });
       return;
     }

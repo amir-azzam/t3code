@@ -1,5 +1,6 @@
 import { promptLinkSearchFromQuery } from "../features/prompt-links/prompt-link-model.ts";
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { parseArtifactShareUrl } from "@t3tools/shared/artifact";
 
 import type { ServerSettingsPage, SettingsRoutes } from "../routes.ts";
 
@@ -9,6 +10,7 @@ import type { ServerSettingsPage, SettingsRoutes } from "../routes.ts";
  */
 export type AppLink =
   | { readonly kind: "chats" }
+  | { readonly kind: "artifact-import"; readonly url: string }
   | { readonly kind: "usage" }
   | { readonly kind: "wrapped" }
   | { readonly kind: "workflows" }
@@ -276,6 +278,12 @@ export function parseAppLink(href: string): AppLink | null {
       }
       const promptSearch = promptLinkSearchFromQuery(query);
       return promptSearch ? { kind: "new-chat", promptSearch } : { kind: "new-chat" };
+    }
+    case "artifact-import": {
+      const url = query.get("url");
+      return segments.length === 1 && url !== null && parseArtifactShareUrl(url) !== null
+        ? { kind: "artifact-import", url }
+        : null;
     }
     case "wrapped":
       return segments.length === 1 ? { kind: "wrapped" } : null;

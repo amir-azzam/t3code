@@ -13,6 +13,7 @@ import {
 export const ARTIFACT_MAX_TITLE_LENGTH = 200;
 export const ARTIFACT_MAX_NOTE_LENGTH = 400;
 export const ARTIFACT_MAX_LANGUAGE_LENGTH = 48;
+export const ARTIFACT_MAX_SOURCE_BYTES = 2 * 1024 * 1024;
 export const ARTIFACT_SLUG_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
 export const ArtifactKind = Schema.Literals([
@@ -123,7 +124,9 @@ export const ThreadArtifactSourceInput = Schema.Struct({
   artifactId: ArtifactId,
   version: Schema.optionalKey(PositiveInt),
   offset: Schema.optionalKey(NonNegativeInt),
-  limit: Schema.optionalKey(PositiveInt.check(Schema.isLessThanOrEqualTo(512_000))),
+  limit: Schema.optionalKey(
+    PositiveInt.check(Schema.isLessThanOrEqualTo(ARTIFACT_MAX_SOURCE_BYTES)),
+  ),
 });
 export type ThreadArtifactSourceInput = typeof ThreadArtifactSourceInput.Type;
 

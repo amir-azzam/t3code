@@ -522,6 +522,7 @@ import {
   ArtifactShareCreateInput,
   ArtifactShareCreateResult,
   ArtifactShareError,
+  ArtifactShareGetUrlsInput,
   ArtifactShareRevokeInput,
   ArtifactSharesListResult,
   ThreadArtifactImportInput,
@@ -769,6 +770,7 @@ export const WS_METHODS = {
   threadArtifactsImport: "threadArtifacts.import",
   artifactSharesCreate: "artifactShares.create",
   artifactSharesList: "artifactShares.list",
+  artifactSharesGetUrls: "artifactShares.getUrls",
   artifactSharesRevoke: "artifactShares.revoke",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
@@ -2869,6 +2871,12 @@ const WsArtifactSharesListRpc = Rpc.make(WS_METHODS.artifactSharesList, {
   error: Schema.Union([ArtifactShareError, EnvironmentAuthorizationError]),
 });
 
+const WsArtifactSharesGetUrlsRpc = Rpc.make(WS_METHODS.artifactSharesGetUrls, {
+  payload: ArtifactShareGetUrlsInput,
+  success: ArtifactShareCreateResult,
+  error: Schema.Union([ArtifactShareError, EnvironmentAuthorizationError]),
+});
+
 const WsArtifactSharesRevokeRpc = Rpc.make(WS_METHODS.artifactSharesRevoke, {
   payload: ArtifactShareRevokeInput,
   error: Schema.Union([ArtifactShareError, EnvironmentAuthorizationError]),
@@ -3060,6 +3068,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadArtifactsImportRpc,
   WsArtifactSharesCreateRpc,
   WsArtifactSharesListRpc,
+  WsArtifactSharesGetUrlsRpc,
   WsArtifactSharesRevokeRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,
