@@ -87,6 +87,7 @@ import {
 } from "./thread-handoff-row";
 import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle";
 import { ThreadGuestPendingMessage, useThreadGuestShare } from "./ThreadGuestShareBar";
+import { ArtifactTimelineCard } from "./ArtifactTimelineCard";
 import { LinkRequestCard } from "./LinkRequestCard";
 import { FeedbackRequestCard } from "./FeedbackRequestCard";
 import { HandoffRequestCard } from "./HandoffRequestCard";
@@ -301,6 +302,7 @@ import {
   threadFeedRunIsUnsettled,
   isContextCompactionActivityGroup,
   isContextHandoffActivityGroup,
+  isArtifactActivityGroup,
   isLinkRequestActivityGroup,
   isFeedbackRequestActivityGroup,
   isHandoffRequestActivityGroup,
@@ -2671,6 +2673,15 @@ function renderFeedEntry(
         environmentId={props.environmentId}
         projectedItem={entry.activities[0]!.projectedItem}
         iconColor={iconSubtleColor}
+      />
+    );
+  }
+
+  if (entry.type === "activity-group" && isArtifactActivityGroup(entry)) {
+    return (
+      <ArtifactTimelineCard
+        environmentId={props.environmentId}
+        projectedItem={entry.activities[0]!.projectedItem}
       />
     );
   }

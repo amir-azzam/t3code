@@ -31,6 +31,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import {
+  isArtifactActivityGroup,
   isFeedbackRequestActivityGroup,
   isHandoffRequestActivityGroup,
   isLinkRequestActivityGroup,
@@ -63,6 +64,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, confirmAlert, promptSecrets } from "../../ui/uikit.ts";
+import { ArtifactTimelineCard } from "./ArtifactTimelineCard.tsx";
 import { HandoffRequestCard } from "./HandoffRequestCard.tsx";
 import { LinkRequestCard } from "./LinkRequestCard.tsx";
 import {
@@ -82,7 +84,8 @@ export const isAgentRequestActivityGroup = (entry: ActivityGroup) =>
   isSecretRequestActivityGroup(entry) ||
   isFeedbackRequestActivityGroup(entry) ||
   isHandoffRequestActivityGroup(entry) ||
-  isLinkRequestActivityGroup(entry);
+  isLinkRequestActivityGroup(entry) ||
+  isArtifactActivityGroup(entry);
 
 /** apps/mobile's SecretRequestCard, FeedbackRequestCard, HandoffRequestCard and LinkRequestCard. */
 export function AgentRequestCard(props: {
@@ -99,6 +102,8 @@ export function AgentRequestCard(props: {
       <HandoffRequestCard environmentId={props.environmentId} projectedItem={projectedItem} />
     ) : projectedItem.item.type === "link_request" ? (
       <LinkRequestCard environmentId={props.environmentId} projectedItem={projectedItem} />
+    ) : projectedItem.item.type === "artifact" ? (
+      <ArtifactTimelineCard environmentId={props.environmentId} projectedItem={projectedItem} />
     ) : null;
   return (
     // The timeline reuses its rows, and what one card was set to must not carry over to the next.

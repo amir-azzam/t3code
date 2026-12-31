@@ -17,6 +17,8 @@ export interface WorkspaceListHeaderProps {
     readonly customized: boolean;
     readonly items: ReadonlyArray<AppBarMenuItem>;
   };
+  /** Opens the environment-wide artifacts list. */
+  readonly onOpenArtifacts?: () => void;
   /** iOS: a settings button. Android reaches Settings from the workspace navigation. */
   readonly onOpenSettings?: () => void;
   /**

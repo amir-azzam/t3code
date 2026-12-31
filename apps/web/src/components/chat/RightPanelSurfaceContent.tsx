@@ -49,6 +49,9 @@ const DevicePanel = lazyPanel(async () => ({
   default: (await import("../device/DevicePanel")).DevicePanel,
 }));
 const FilePreviewPanel = lazyPanel(() => import("../files/FilePreviewPanel"));
+const ArtifactPanel = lazyPanel(async () => ({
+  default: (await import("./ArtifactPanel")).ArtifactPanel,
+}));
 const PullRequestDetailPanel = lazy(() => trackRequiredChunkLoad(loadPullRequestDetailPanel));
 
 type RightPanelTerminalProps = Omit<
@@ -451,6 +454,17 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
               props.onCloseSurface(surface);
               useRightPanelStore.getState().show(threadRef);
             }}
+          />
+        </Suspense>
+      );
+    case "artifact":
+      return (
+        <Suspense fallback={null}>
+          <ArtifactPanel
+            key={`${scopedThreadKey(threadRef)}:${surface.artifactId}`}
+            threadRef={threadRef}
+            artifactId={surface.artifactId}
+            onClose={() => onCloseSurface(surface)}
           />
         </Suspense>
       );

@@ -181,6 +181,7 @@ import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
+import * as ArtifactService from "./artifacts/ArtifactService.ts";
 import * as HomeWidgets from "./homeWidgets.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
@@ -2490,6 +2491,7 @@ export const layerServerConfigWsRpc = (options: {
           threadResumeCompletionMarker: true,
           threadSnapshotPagination: true,
           threadFind: true,
+          threadArtifacts: true,
           threadFindProgressive: true,
           threadFindServerSkills: true,
           secretProviderSettings: true,
@@ -3490,6 +3492,7 @@ const layerWsRpc = (
         const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
         const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
         const homeWidgets = yield* HomeWidgets.HomeWidgetService;
+        const artifacts = yield* ArtifactService.ArtifactService;
         const workflows = yield* Workflows.Workflows;
         const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
         // The service's messages are built from its own attributes, so they are safe to send.
@@ -4091,6 +4094,44 @@ const layerWsRpc = (
             Effect.annotateCurrentSpan({ "home_widget.id": input.id }).pipe(
               Effect.andThen(homeWidgets.delete(input.id)),
             ),
+          [WS_METHODS.threadArtifactsSubscribe]: (input) => artifacts.subscribeList(input),
+          [WS_METHODS.environmentArtifactsSubscribe]: (input) =>
+            artifacts.subscribeEnvironmentList(input),
+          [WS_METHODS.environmentArtifactsList]: (input) => artifacts.listEnvironment(input),
+          [WS_METHODS.threadArtifactsList]: (input) =>
+            Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
+              Effect.andThen(artifacts.list(input)),
+            ),
+          [WS_METHODS.threadArtifactsVersions]: (input) =>
+            Effect.annotateCurrentSpan({
+              "orchestration_v2.thread_id": input.threadId,
+              "artifact.id": input.artifactId,
+            }).pipe(Effect.andThen(artifacts.versions(input))),
+          [WS_METHODS.threadArtifactsReadSource]: (input) =>
+            Effect.annotateCurrentSpan({
+              "orchestration_v2.thread_id": input.threadId,
+              "artifact.id": input.artifactId,
+            }).pipe(Effect.andThen(artifacts.readSource(input))),
+          [WS_METHODS.threadArtifactsReadDocument]: (input) =>
+            Effect.annotateCurrentSpan({
+              "orchestration_v2.thread_id": input.threadId,
+              "artifact.id": input.artifactId,
+            }).pipe(Effect.andThen(artifacts.readDocument(input))),
+          [WS_METHODS.threadArtifactsDiff]: (input) =>
+            Effect.annotateCurrentSpan({
+              "orchestration_v2.thread_id": input.threadId,
+              "artifact.id": input.artifactId,
+            }).pipe(Effect.andThen(artifacts.diff(input))),
+          [WS_METHODS.threadArtifactsRestore]: (input) =>
+            Effect.annotateCurrentSpan({
+              "orchestration_v2.thread_id": input.threadId,
+              "artifact.id": input.artifactId,
+            }).pipe(Effect.andThen(artifacts.restore(input))),
+          [WS_METHODS.threadArtifactsSetVisibility]: (input) =>
+            Effect.annotateCurrentSpan({
+              "orchestration_v2.thread_id": input.threadId,
+              "artifact.id": input.artifactId,
+            }).pipe(Effect.andThen(artifacts.setVisibility(input))),
           [WS_METHODS.scheduledTasksDelete]: (input) =>
             Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
               Effect.andThen(scheduledTasks.delete(input)),

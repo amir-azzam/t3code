@@ -174,6 +174,12 @@ function reopenPanelTab(
     case "linked-thread":
       panels.openLinkedThread(ref, surface);
       break;
+    case "artifact":
+      panels.openArtifact(ref, {
+        artifactId: surface.artifactId,
+        ...(surface.title !== undefined ? { title: surface.title } : {}),
+      });
+      break;
     case "workflow-run":
       return false;
     default:

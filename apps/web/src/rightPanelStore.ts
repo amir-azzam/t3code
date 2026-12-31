@@ -34,6 +34,7 @@ const RIGHT_PANEL_KINDS = [
   "thread",
   "linked-thread",
   "workflow-run",
+  "artifact",
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
@@ -123,7 +124,16 @@ export type RightPanelSurface =
       environmentId: string;
       runId: string;
       title: string;
-    };
+    }
+  /** A versioned artifact scoped to the thread, keyed by stable artifact id. */
+  | ArtifactSurface;
+
+export type ArtifactSurface = {
+  id: `artifact:${string}`;
+  kind: "artifact";
+  artifactId: string;
+  title?: string;
+};
 
 export type ThreadSurface = { id: `thread:${string}`; kind: "thread"; threadId: ThreadId };
 
@@ -214,7 +224,14 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
+      | "file"
+      | "terminal"
+      | "pull-request"
+      | "issue"
+      | "thread"
+      | "linked-thread"
+      | "workflow-run"
+      | "artifact"
     >,
   ) => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
@@ -270,6 +287,11 @@ interface RightPanelStoreState {
   openWorkflowRun: (
     ref: ScopedThreadRef,
     target: { environmentId: string; runId: string; title: string },
+  ) => void;
+  openArtifact: (ref: ScopedThreadRef, target: { artifactId: string; title?: string }) => void;
+  openArtifactProactive: (
+    ref: ScopedThreadRef,
+    target: { artifactId: string; title?: string },
   ) => void;
   setPullRequestDetailTab: (
     ref: ScopedThreadRef,
@@ -351,6 +373,7 @@ const singletonSurface = (
     | "thread"
     | "linked-thread"
     | "workflow-run"
+    | "artifact"
   >,
 ): RightPanelSurface => {
   switch (kind) {
@@ -927,6 +950,22 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                         }),
                       ];
                     }
+                    if (surface.kind === "artifact") {
+                      if (
+                        typeof surface.artifactId !== "string" ||
+                        surface.artifactId.length === 0
+                      ) {
+                        return [];
+                      }
+                      return [
+                        {
+                          id: `artifact:${surface.artifactId}` as const,
+                          kind: "artifact" as const,
+                          artifactId: surface.artifactId,
+                          ...(typeof surface.title === "string" ? { title: surface.title } : {}),
+                        },
+                      ];
+                    }
                     if (surface.kind !== "terminal") return [surface];
                     if (
                       !("resourceId" in surface) ||
@@ -1339,6 +1378,54 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               isOpen: current.isOpen || current.surfaces.length === 0,
               activeSurfaceId: surface.id,
               surfaces: [surface],
+            };
+          }),
+        ),
+      openArtifact: (ref, target) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => {
+            const surface: ArtifactSurface = {
+              id: `artifact:${target.artifactId}`,
+              kind: "artifact",
+              artifactId: target.artifactId,
+              ...(target.title ? { title: target.title } : {}),
+            };
+            const next = upsertSurface(current, surface);
+            return target.title
+              ? {
+                  ...next,
+                  surfaces: next.surfaces.map((entry) =>
+                    entry.id === surface.id ? surface : entry,
+                  ),
+                }
+              : next;
+          }),
+        ),
+      openArtifactProactive: (ref, target) =>
+        set((state) =>
+          automaticUpdate(state, scopedThreadKey(ref), (current) => {
+            const surface: ArtifactSurface = {
+              id: `artifact:${target.artifactId}`,
+              kind: "artifact",
+              artifactId: target.artifactId,
+              ...(target.title ? { title: target.title } : {}),
+            };
+            if (current.surfaces.some((entry) => entry.id === surface.id)) {
+              return {
+                ...current,
+                surfaces: current.surfaces.map((entry) =>
+                  entry.id === surface.id && target.title ? surface : entry,
+                ),
+              };
+            }
+            const surfaces = [...current.surfaces, surface];
+            return {
+              ...current,
+              isOpen: true,
+              activeSurfaceId: current.isOpen
+                ? (current.activeSurfaceId ?? surface.id)
+                : surface.id,
+              surfaces,
             };
           }),
         ),

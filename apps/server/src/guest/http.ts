@@ -1,5 +1,7 @@
 import { isProviderSendTurnSupportedImageMimeType } from "@t3tools/contracts/chatAttachment";
 import {
+  GUEST_ARTIFACT_ROUTE,
+  GUEST_ARTIFACTS_LIST_ROUTE,
   GUEST_ATTACHMENT_ROUTE,
   GUEST_COMMAND_OUTPUT_ROUTE,
   GUEST_HISTORY_ROUTE,
@@ -32,6 +34,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Multipart from "effect/http/Multipart";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 
+import { ARTIFACT_RESPONSE_CSP } from "@t3tools/shared/artifact";
 import { htmlRenderFileName } from "@t3tools/shared/htmlRender";
 
 import { eventStreamResponse } from "../eventStreamResponse.ts";
@@ -377,6 +380,43 @@ const mediaRoute = HttpRouter.add(
   }),
 );
 
+const artifactsListRoute = HttpRouter.add(
+  "GET",
+  GUEST_ARTIFACTS_LIST_ROUTE,
+  Effect.gen(function* () {
+    const guestShares = yield* GuestShareService;
+    return yield* guestShares.artifacts(yield* sessionToken).pipe(
+      Effect.map((result) => HttpServerResponse.jsonUnsafe(result, { headers: NO_STORE })),
+      Effect.catchTags({ GuestShareAccessError: errorResponse }),
+    );
+  }),
+);
+
+// Serves only the current unhidden head of one artifact with strict response-header CSP and no-store.
+const artifactRoute = HttpRouter.add(
+  "GET",
+  GUEST_ARTIFACT_ROUTE,
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const artifactId = new URLSearchParams(request.url.split("?", 2)[1] ?? "").get("id");
+    if (!artifactId) return yield* badRequest;
+    const guestShares = yield* GuestShareService;
+    return yield* guestShares.artifactDocument(yield* sessionToken, artifactId).pipe(
+      Effect.map(({ html }) =>
+        HttpServerResponse.text(html, {
+          contentType: "text/html; charset=utf-8",
+          headers: {
+            ...NO_STORE,
+            "x-content-type-options": "nosniff",
+            "content-security-policy": ARTIFACT_RESPONSE_CSP,
+          },
+        }),
+      ),
+      Effect.catchTags({ GuestShareAccessError: errorResponse }),
+    );
+  }),
+);
+
 export const layer = Layer.mergeAll(
   redeemRoute,
   sessionRoute,
@@ -388,4 +428,6 @@ export const layer = Layer.mergeAll(
   commandOutputRoute,
   attachmentRoute,
   mediaRoute,
+  artifactsListRoute,
+  artifactRoute,
 );

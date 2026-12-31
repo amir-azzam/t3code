@@ -82,6 +82,8 @@ import {
   FullscreenThreadRouteScreen,
   ThreadRouteScreen,
 } from "./features/threads/ThreadRouteScreen";
+import { ArtifactScreen } from "./features/threads/ArtifactScreen";
+import { ArtifactsListScreen } from "./features/threads/ArtifactsListScreen";
 import { McpAppFullscreenScreen } from "./features/threads/McpAppFullscreenScreen";
 import { ConnectionsRouteScreen } from "./features/connection/ConnectionsRouteScreen";
 import { WelcomeRouteScreen } from "./features/connection/WelcomeRouteScreen";
@@ -947,6 +949,16 @@ const RootStackConfig = createWorkspaceStackNavigator({
       screen: McpAppFullscreenScreen,
       linking: `${THREAD_LINKING_PREFIX}/apps/:itemId`,
       options: { ...modalRoute({ header: "solid" }), gestureEnabled: false },
+    }),
+    ThreadArtifact: createNativeStackScreen({
+      screen: ArtifactScreen,
+      linking: `${THREAD_LINKING_PREFIX}/artifacts/:artifactId`,
+      options: { ...modalRoute({ header: "solid" }), gestureEnabled: false },
+    }),
+    ArtifactsList: createNativeStackScreen({
+      screen: ArtifactsListScreen,
+      linking: "environments/:environmentId/artifacts",
+      options: modalRoute({ header: "solid" }),
     }),
     ThreadAttachment: createNativeStackScreen({
       screen: AttachmentFileScreen,

@@ -214,6 +214,16 @@ export function HomeRouteScreen() {
       <WorkspaceListHeader
         accessibilityLabel={gt`T3 Code, Threads`}
         onOpenEnvironments={() => openSettings(navigation, "SettingsEnvironments")}
+        {...(selectedEnvironmentId !== null || environments[0] !== undefined
+          ? {
+              onOpenArtifacts: () => {
+                const targetEnvId = selectedEnvironmentId ?? environments[0]?.environmentId;
+                if (targetEnvId !== undefined) {
+                  navigation.navigate("ArtifactsList", { environmentId: String(targetEnvId) });
+                }
+              },
+            }
+          : {})}
         search={{
           value: searchQuery,
           onChangeText: setSearchQuery,

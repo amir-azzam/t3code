@@ -166,6 +166,17 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly attachmentId: string;
     readonly title: string;
   };
+  /** A thread-scoped versioned artifact full screen. */
+  Artifact: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly artifactId: string;
+    readonly title: string;
+  };
+  /** Environment-wide artifacts list. */
+  ArtifactsList: {
+    readonly environmentId: EnvironmentId;
+  };
   /** An MCP app full screen; the app itself is read from the stored tool call. */
   McpApp: {
     readonly environmentId: EnvironmentId;

@@ -41,6 +41,8 @@ import { GitBranchesScreen } from "../features/thread/git/GitBranchesScreen.tsx"
 import { GitCommitScreen } from "../features/thread/git/GitCommitScreen.tsx";
 import { GitConfirmScreen } from "../features/thread/git/GitConfirmScreen.tsx";
 import { GitOverviewScreen } from "../features/thread/git/GitOverviewScreen.tsx";
+import { ArtifactScreen } from "../features/thread/ArtifactScreen.tsx";
+import { ArtifactsListScreen } from "../features/thread/ArtifactsListScreen.tsx";
 import { HtmlRenderScreen } from "../features/thread/HtmlRender.tsx";
 import { LinkedThreadScreen } from "../features/thread/LinkedThreadScreen.tsx";
 import { McpAppScreen } from "../features/thread/McpApp.tsx";
@@ -199,6 +201,16 @@ export function detailScreens(m: MessageResolver) {
         name="HtmlRender"
         component={HtmlRenderScreen}
         options={({ route }) => ({ title: route.params.title })}
+      />
+      <DetailStack.Screen
+        name="Artifact"
+        component={ArtifactScreen}
+        options={({ route }) => ({ title: route.params.title })}
+      />
+      <DetailStack.Screen
+        name="ArtifactsList"
+        component={ArtifactsListScreen}
+        options={{ title: m(msg("Artifacts")) }}
       />
       <DetailStack.Screen
         name="McpApp"
