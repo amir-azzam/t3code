@@ -1,11 +1,19 @@
+import { ArtifactKindIcon } from "~/components/artifacts/ArtifactKindIcon";
+import { useAtomValue } from "@effect/atom-react";
+import { artifactKindLabel } from "@t3tools/client-runtime/state/artifacts";
+import type { ThreadArtifactsListResult } from "@t3tools/contracts/artifact";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ContextMenuItem } from "@t3tools/contracts/ipc";
+import * as Atom from "effect/reactivity/Atom";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { useGT } from "gt-react";
 import {
   ArchiveIcon,
   CheckIcon,
   CircleCheckIcon,
   ClockIcon,
   CopyIcon,
+  FileDownIcon,
   FolderIcon,
   FolderPlusIcon,
   GitBranchIcon,
@@ -27,6 +35,10 @@ import {
 } from "lucide-react";
 
 import { useThreadActionMenu } from "../hooks/useThreadActionMenu";
+import { useRightPanelStore } from "../rightPanelStore";
+import { openArtifactImportDialog } from "./artifacts/artifactImportDialogState";
+import { artifactEnvironment } from "../state/artifacts";
+import { useAtomCommand } from "../state/use-atom-command";
 import {
   ADDON_ICON_CLASS,
   ITEM_ICON_CLASS,
@@ -70,14 +82,84 @@ const SEARCH_TERMS: Partial<Record<ThreadActionMenuId, ReadonlyArray<string>>> =
   popout: ["popout", "pop out", "detach", "window", "new window", "main window"],
 };
 
+const EMPTY_ARTIFACTS_ATOM = Atom.make<AsyncResult.AsyncResult<ThreadArtifactsListResult, unknown>>(
+  AsyncResult.initial(),
+);
+
 /** The open thread's menu actions (settle, pin, snooze, archive...) as palette rows. */
 export function useCommandPaletteThreadActions(input: {
   readonly threadRef: ScopedThreadRef | null;
   readonly projectCwd: string | null;
 }): Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> {
+  const gt = useGT();
   const { readMenu } = useThreadActionMenu({ ...input, canShareWithGuest: false });
+  const setArtifactVisibility = useAtomCommand(artifactEnvironment.setVisibility, {
+    reportFailure: false,
+  });
+  const canUnhide = useAtomValue(
+    artifactEnvironment.setVisibility.permissionAtom(input.threadRef?.environmentId ?? null),
+  );
+  const artifactsResult = useAtomValue(
+    input.threadRef
+      ? artifactEnvironment.subscribeList({
+          environmentId: input.threadRef.environmentId,
+          input: { threadId: input.threadRef.threadId, includeHidden: true },
+        })
+      : EMPTY_ARTIFACTS_ATOM,
+  );
   const menu = readMenu();
-  if (!menu) return [];
+  const importItems: Array<CommandPaletteActionItem> =
+    input.threadRef === null
+      ? []
+      : [
+          {
+            kind: "action",
+            value: "artifact:import",
+            searchTerms: ["artifact", "import", "share", "shared"],
+            title: gt`Import shared artifact`,
+            icon: <FileDownIcon className={ITEM_ICON_CLASS} />,
+            run: async () => openArtifactImportDialog(),
+          },
+        ];
+  const artifactHeads =
+    input.threadRef && AsyncResult.isSuccess(artifactsResult)
+      ? artifactsResult.value.artifacts
+      : [];
+
+  const artifactItems: Array<CommandPaletteActionItem> =
+    input.threadRef === null
+      ? []
+      : artifactHeads
+          .filter((head) => head.hiddenAt === null || canUnhide)
+          .map((head) => {
+            const ref = input.threadRef!;
+            return {
+              kind: "action",
+              value: `thread-artifact:${head.id}`,
+              searchTerms: ["artifact", head.id, head.latest.kind, head.latest.title],
+              title:
+                head.hiddenAt === null
+                  ? gt`Open artifact: ${head.latest.title}`
+                  : gt`Unhide artifact: ${head.latest.title}`,
+              description: `${artifactKindLabel(head.latest.kind)} · v${head.latest.version}`,
+              icon: <ArtifactKindIcon kind={head.latest.kind} className={ITEM_ICON_CLASS} />,
+              run: async () => {
+                if (head.hiddenAt !== null) {
+                  const unhidden = await setArtifactVisibility({
+                    environmentId: ref.environmentId,
+                    input: { threadId: ref.threadId, artifactId: head.id, hidden: false },
+                  });
+                  if (unhidden._tag !== "Success") return;
+                }
+                useRightPanelStore.getState().openArtifact(ref, {
+                  artifactId: head.id,
+                  title: head.latest.title,
+                });
+              },
+            };
+          });
+
+  if (!menu) return [...artifactItems, ...importItems];
 
   const toPaletteItem = (
     item: ContextMenuItem<ThreadActionMenuId>,
@@ -125,5 +207,9 @@ export function useCommandPaletteThreadActions(input: {
     };
   };
 
-  return menu.items.flatMap((item) => toPaletteItem(item) ?? []);
+  return [
+    ...artifactItems,
+    ...importItems,
+    ...menu.items.flatMap((item) => toPaletteItem(item) ?? []),
+  ];
 }

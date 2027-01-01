@@ -42,11 +42,24 @@ export function createWorkspaceListHeaderItems(input: {
     readonly title: string;
     readonly items: ReadonlyArray<AppBarMenuItem>;
   };
+  readonly onOpenArtifacts?: () => void;
   readonly onOpenSettings?: () => void;
   readonly resolve?: MessageResolver;
 }): NativeStackHeaderItem[] {
   const resolve = input.resolve ?? mSource;
   return [
+    ...(input.onOpenArtifacts
+      ? [
+          withNativeGlassHeaderItem({
+            type: "button",
+            axisBehavior: "horizontalOnly",
+            label: resolve(msg("Artifacts")),
+            accessibilityLabel: resolve(msg("Open artifacts")),
+            icon: sfSymbolIcon("square.stack.3d.up"),
+            onPress: input.onOpenArtifacts,
+          }),
+        ]
+      : []),
     withNativeGlassHeaderItem({
       type: "menu",
       axisBehavior: "horizontalOnly",

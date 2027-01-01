@@ -149,7 +149,6 @@ import {
   parseGoalCommand,
   OrchestrationV2ProviderGoal,
   TOOL_STOPPED_AWAITING_APPROVAL,
-  isDelegatedAppThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2ProviderFailure,
@@ -2990,11 +2989,12 @@ export function claudeQueryEnvironment(
       ? subagentPromptCacheTtl
       : undefined;
   const blockingMcpConnect = resume && environment.MCP_CONNECTION_NONBLOCKING === undefined;
-  // The Artifact tools cost a child about 8k tokens per request, and its parent can publish for it.
+  // T3 Code provides provider-agnostic Artifacts tools; disabling Claude's native Artifact tools
+  // avoids collision and saves ~8k tokens per request unless the user explicitly sets the env var.
   // Windows reads names in any case, so any spelling is the user's choice.
-  const withoutArtifacts =
-    isDelegatedAppThread(appThread) &&
-    !Object.keys(environment).some((name) => name.toUpperCase() === "CLAUDE_CODE_ARTIFACT");
+  const withoutArtifacts = !Object.keys(environment).some(
+    (name) => name.toUpperCase() === "CLAUDE_CODE_ARTIFACT",
+  );
   if (promptCacheTtl === undefined && !blockingMcpConnect && !withoutArtifacts) {
     return environment;
   }

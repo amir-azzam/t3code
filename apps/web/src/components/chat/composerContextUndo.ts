@@ -2,7 +2,7 @@ import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type {
   ComposerContextId,
   EnvironmentContextRecord,
-  ThreadContextRecord,
+  ReferenceContextRecord,
 } from "@t3tools/contracts/composerContext";
 import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import { useEffect, useState } from "react";
@@ -37,7 +37,7 @@ export interface RetainedAttachmentContextPayloads {
 export interface RetainedContextPayloads extends RetainedAttachmentContextPayloads {
   terminals: Map<string, TerminalContextDraft>;
   reviewComments: Map<string, ReviewCommentContext>;
-  threads: Map<string, ThreadContextRecord>;
+  threads: Map<string, ReferenceContextRecord>;
   environments: Map<string, EnvironmentContextRecord>;
 }
 

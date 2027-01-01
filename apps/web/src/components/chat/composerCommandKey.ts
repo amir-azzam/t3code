@@ -17,11 +17,12 @@ import {
   collapseExpandedComposerCursor,
   composerSubmissionIntentForKey,
   isComposerMenuShown,
+  composerMenuHighlightsFirstItem,
 } from "../../composer-logic";
 import { promptSuggestionToAccept } from "./usePromptSuggestion";
 import type {
   EnvironmentContextRecord,
-  ThreadContextRecord,
+  ReferenceContextRecord,
 } from "@t3tools/contracts/composerContext";
 import { composerTargetKey } from "../../composerDraftStore";
 import {
@@ -70,7 +71,7 @@ export function composerCommandKeyHandler(input: {
   ) => void;
   readonly setComposerDraftThreadContexts: (
     target: ChatComposerProps["composerDraftTarget"],
-    records: ReadonlyArray<ThreadContextRecord>,
+    records: ReadonlyArray<ReferenceContextRecord>,
   ) => void;
   readonly setComposerDraftEnvironmentContexts: (
     target: ChatComposerProps["composerDraftTarget"],
@@ -301,7 +302,8 @@ export function composerCommandKeyHandler(input: {
       if (key === "Enter" || key === "Tab") {
         const activeItemId = readActiveComposerMenuItemId();
         const selectedItem =
-          currentItems.find((item) => item.id === activeItemId) ?? currentItems[0];
+          currentItems.find((item) => item.id === activeItemId) ??
+          (composerMenuHighlightsFirstItem(trigger) ? currentItems[0] : undefined);
         if (selectedItem) {
           onSelectComposerItem(selectedItem);
           return true;

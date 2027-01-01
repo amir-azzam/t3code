@@ -9,11 +9,18 @@ import * as SchemaGetter from "effect/SchemaGetter";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import {
+  ArtifactKind,
+  ARTIFACT_MAX_LANGUAGE_LENGTH,
+  ARTIFACT_MAX_NOTE_LENGTH,
+  ARTIFACT_MAX_TITLE_LENGTH,
+} from "./artifact.ts";
+import {
   AgentFeedbackPreview,
   AgentFeedbackRequestStatus,
   AgentFeedbackTrace,
 } from "./agentFeedback.ts";
 import {
+  ArtifactId,
   GitRefName,
   CheckpointId,
   CheckpointRef,
@@ -2581,6 +2588,22 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       outputOmitted: Schema.optional(Schema.Boolean),
       /** The result was deleted from history. Fetching the item does not return it. */
       outputExpired: Schema.optional(Schema.Literal(true)),
+    }),
+    Schema.Struct({
+      ...base,
+      type: Schema.Literal("artifact"),
+      artifactId: ArtifactId,
+      version: PositiveInt,
+      kind: ArtifactKind,
+      artifactTitle: TrimmedNonEmptyString.check(Schema.isMaxLength(ARTIFACT_MAX_TITLE_LENGTH)),
+      language: Schema.optional(
+        TrimmedNonEmptyString.check(Schema.isMaxLength(ARTIFACT_MAX_LANGUAGE_LENGTH)),
+      ),
+      note: Schema.optional(
+        TrimmedNonEmptyString.check(Schema.isMaxLength(ARTIFACT_MAX_NOTE_LENGTH)),
+      ),
+      restoredFromVersion: Schema.optional(PositiveInt),
+      sizeBytes: NonNegativeInt,
     }),
   ]);
 }

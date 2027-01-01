@@ -51,7 +51,8 @@ function SidebarColumnHeader(
       title: gt`Thread list options`,
       items: props.filter.items,
     },
-    onOpenSettings: props.onOpenSettings,
+    ...(props.onOpenArtifacts ? { onOpenArtifacts: props.onOpenArtifacts } : {}),
+    ...(props.onOpenSettings ? { onOpenSettings: props.onOpenSettings } : {}),
     resolve: m,
   });
 

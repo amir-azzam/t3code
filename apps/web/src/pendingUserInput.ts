@@ -2,7 +2,7 @@ import type {
   PreviewAnnotationContextRecord,
   ReviewCommentContextRecord,
   TerminalContextRecord,
-  ThreadContextRecord,
+  ReferenceContextRecord,
 } from "@t3tools/contracts/composerContext";
 import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import type { UserInputQuestion } from "@t3tools/contracts/providerRuntime";
@@ -29,7 +29,7 @@ import type { TerminalContextDraft } from "./lib/terminalContext";
 import type { ReviewCommentContext } from "./reviewCommentContext";
 
 type AnswerContextRecord =
-  | ThreadContextRecord
+  | ReferenceContextRecord
   | ReviewCommentContextRecord
   | PreviewAnnotationContextRecord
   | TerminalContextRecord;
@@ -37,7 +37,7 @@ type AnswerContextRecord =
 // Diff comments, preview annotations and terminal excerpts land in the thread draft even when
 // their chip is in an answer.
 export function answerContextRecords(
-  questionDraft: { threadContexts: ReadonlyArray<ThreadContextRecord> } | null | undefined,
+  questionDraft: { threadContexts: ReadonlyArray<ReferenceContextRecord> } | null | undefined,
   threadDraft:
     | {
         reviewComments: ReadonlyArray<ReviewCommentContext>;
@@ -75,7 +75,7 @@ export function projectPendingUserInputAnswer(
 // Question drafts retain deleted chip records for undo; only transfer referenced records.
 export function threadContextsReferencedByAnswer(
   answer: string,
-  threadContexts: ReadonlyArray<ThreadContextRecord>,
+  threadContexts: ReadonlyArray<ReferenceContextRecord>,
 ) {
   const referencedIds = new Set(collectInlineContextIds(answer));
   return threadContexts.filter((record) => referencedIds.has(record.contextId));

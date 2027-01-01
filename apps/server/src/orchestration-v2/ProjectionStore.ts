@@ -4702,6 +4702,82 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 updated_at = excluded.updated_at,
                 payload_json = excluded.payload_json
             `);
+              if (event.type === "context-transfer.created" && event.payload.type === "fork") {
+                const sourceRunId = event.payload.sourcePoint.runId;
+                writes.push(
+                  sourceRunId !== undefined
+                    ? sql`
+                        INSERT OR IGNORE INTO orchestration_v2_projection_artifact_versions (
+                          thread_id, artifact_id, version, kind, title, language, note,
+                          source_attachment_id, document_attachment_id, vendor_libs_json,
+                          size_bytes, source_thread_id, run_id, anchor_run_id,
+                          restored_from_version, created_at, created_seq
+                        )
+                        SELECT
+                          ${event.payload.targetThreadId}, v.artifact_id, v.version, v.kind,
+                          v.title, v.language, v.note, v.source_attachment_id,
+                          v.document_attachment_id, v.vendor_libs_json, v.size_bytes,
+                          v.source_thread_id, v.run_id, v.anchor_run_id,
+                          v.restored_from_version, v.created_at, v.created_seq
+                        FROM orchestration_v2_projection_artifact_versions AS v
+                        LEFT JOIN orchestration_v2_projection_runs AS r
+                          ON r.thread_id = v.thread_id AND r.run_id = v.anchor_run_id
+                        WHERE v.thread_id = ${event.payload.sourceThreadId}
+                          AND (
+                            v.anchor_run_id IS NULL
+                            -- Inherited from an earlier fork: its run belongs to that thread.
+                            OR r.run_id IS NULL
+                            OR (
+                              r.ordinal <= COALESCE(
+                                (
+                                  SELECT ordinal
+                                  FROM orchestration_v2_projection_runs
+                                  WHERE thread_id = ${event.payload.sourceThreadId}
+                                    AND run_id = ${sourceRunId}
+                                  LIMIT 1
+                                ),
+                                r.ordinal
+                              )
+                              AND r.status <> 'rolled_back'
+                            )
+                          )
+                      `
+                    : sql`
+                        INSERT OR IGNORE INTO orchestration_v2_projection_artifact_versions (
+                          thread_id, artifact_id, version, kind, title, language, note,
+                          source_attachment_id, document_attachment_id, vendor_libs_json,
+                          size_bytes, source_thread_id, run_id, anchor_run_id,
+                          restored_from_version, created_at, created_seq
+                        )
+                        SELECT
+                          ${event.payload.targetThreadId}, v.artifact_id, v.version, v.kind,
+                          v.title, v.language, v.note, v.source_attachment_id,
+                          v.document_attachment_id, v.vendor_libs_json, v.size_bytes,
+                          v.source_thread_id, v.run_id, v.anchor_run_id,
+                          v.restored_from_version, v.created_at, v.created_seq
+                        FROM orchestration_v2_projection_artifact_versions AS v
+                        LEFT JOIN orchestration_v2_projection_runs AS r
+                          ON r.thread_id = v.thread_id AND r.run_id = v.anchor_run_id
+                        WHERE v.thread_id = ${event.payload.sourceThreadId}
+                          AND (v.anchor_run_id IS NULL OR r.run_id IS NULL OR r.status <> 'rolled_back')
+                      `,
+                );
+                // Artifacts hidden in the source stay hidden in the fork. Only copied ones:
+                // one made after the fork point must not hide a later artifact with its id.
+                writes.push(sql`
+                  INSERT OR IGNORE INTO orchestration_v2_projection_artifact_visibility (
+                    thread_id, artifact_id, hidden_at, updated_seq
+                  )
+                  SELECT ${event.payload.targetThreadId}, artifact_id, hidden_at, updated_seq
+                  FROM orchestration_v2_projection_artifact_visibility
+                  WHERE thread_id = ${event.payload.sourceThreadId}
+                    AND artifact_id IN (
+                      SELECT artifact_id
+                      FROM orchestration_v2_projection_artifact_versions
+                      WHERE thread_id = ${event.payload.targetThreadId}
+                    )
+                `);
+              }
               break;
             }
           }
@@ -10939,6 +11015,33 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           WHERE thread.thread_id = ${threadId}
             AND json_extract(message.value, '$.status') = 'pending'
         `;
+        // Reclaim artifact source and compiled blobs owned by this thread unless a live fork still references them.
+        const artifactFiles = yield* sql<{ id: string }>`
+          SELECT DISTINCT att_id AS id
+          FROM (
+            SELECT source_attachment_id AS att_id
+            FROM orchestration_v2_projection_artifact_versions
+            WHERE thread_id = ${threadId} AND source_thread_id = ${threadId}
+            UNION
+            SELECT document_attachment_id AS att_id
+            FROM orchestration_v2_projection_artifact_versions
+            WHERE thread_id = ${threadId}
+              AND source_thread_id = ${threadId}
+              AND document_attachment_id IS NOT NULL
+          ) AS owned
+          WHERE NOT EXISTS (
+            SELECT 1
+            FROM orchestration_v2_projection_artifact_versions AS other
+            JOIN orchestration_v2_projection_threads AS live_thread
+              ON live_thread.thread_id = other.thread_id
+            WHERE other.thread_id <> ${threadId}
+              AND live_thread.deleted_at IS NULL
+              AND (
+                other.source_attachment_id = owned.att_id
+                OR other.document_attachment_id = owned.att_id
+              )
+          )
+        `;
         return [
           ...new Set([
             ...(yield* unshownRunAttachmentIds(
@@ -10947,6 +11050,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               Number.MAX_SAFE_INTEGER,
             )),
             ...guestFiles.map((row) => row.id),
+            ...artifactFiles.map((row) => row.id),
             ...released.flat(),
           ]),
         ];

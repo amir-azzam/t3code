@@ -54,6 +54,8 @@
       ],
       // The `t3` npm package's files: copied into the package, never imported.
       "ignore": ["npm-launcher/**"],
+      // Bundled via esbuild stdin strings in scripts/generate-artifact-runtime.ts.
+      "ignoreDependencies": ["d3", "lucide-react", "mermaid", "react", "react-dom", "recharts"],
     },
     "apps/server": {
       // Vite+ pack entries and the launcher used by installed background services.

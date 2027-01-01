@@ -83,6 +83,7 @@ import {
 import { ThreadMovedDivider, ThreadHandoffRow, ThreadModelSwitchNote } from "./thread-handoff-row";
 import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle";
 import { ThreadGuestPendingMessage, useThreadGuestShare } from "./ThreadGuestShareBar";
+import { ArtifactTimelineCard } from "./ArtifactTimelineCard";
 import { LinkRequestCard } from "./LinkRequestCard";
 import { FeedbackRequestCard } from "./FeedbackRequestCard";
 import { HandoffRequestCard } from "./HandoffRequestCard";
@@ -296,6 +297,7 @@ import {
   threadFeedRunIsUnsettled,
   isContextCompactionActivityGroup,
   isContextHandoffActivityGroup,
+  isArtifactActivityGroup,
   isLinkRequestActivityGroup,
   isFeedbackRequestActivityGroup,
   isHandoffRequestActivityGroup,
@@ -2669,6 +2671,15 @@ function renderFeedEntry(
     );
   }
 
+  if (entry.type === "activity-group" && isArtifactActivityGroup(entry)) {
+    return (
+      <ArtifactTimelineCard
+        environmentId={props.environmentId}
+        projectedItem={entry.activities[0]!.projectedItem}
+      />
+    );
+  }
+
   if (entry.type === "activity-group" && isContextCompactionActivityGroup(entry)) {
     const label = entry.activities[0]!.summary;
     const item = entry.activities[0]!.projectedItem.item;
@@ -3326,6 +3337,16 @@ function UserMessageContent(props: UserMessageContentProps) {
     }
     if (record?.kind === "thread" && "threadId" in record) {
       openThreadLink(scopeThreadRef(record.environmentId, record.threadId));
+      return;
+    }
+    if (record?.kind === "artifact" && "artifactId" in record) {
+      navigation.navigate("ThreadArtifact", {
+        environmentId: String(record.environmentId),
+        threadId: String(record.threadId),
+        artifactId: String(record.artifactId),
+        title: record.title,
+        version: record.artifactVersion,
+      });
       return;
     }
     const document = composerDocumentAttachmentRecord(record);

@@ -6,6 +6,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestContextMetadata } from "@t3tools/contracts/composerContext";
 import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ServerProviderSkill, ServerProviderSlashCommand } from "@t3tools/contracts/server";
+import type { artifactContextRecord } from "@t3tools/shared/composerContextReferences";
 import type { ComposerTriggerKind } from "@t3tools/shared/composerTrigger";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import { LegendList } from "@legendapp/list/react-native";
@@ -50,6 +51,13 @@ export type ComposerCommandItem =
       readonly id: string;
       readonly type: "thread";
       readonly thread: ScopedThreadRef;
+      readonly label: string;
+      readonly description: string;
+    }
+  | {
+      readonly id: string;
+      readonly type: "artifact";
+      readonly artifact: Parameters<typeof artifactContextRecord>[0];
       readonly label: string;
       readonly description: string;
     }
@@ -141,6 +149,8 @@ function itemIcon(item: ComposerCommandItem, m: M): AppSymbolName | null {
       return null;
     case "thread":
       return "text.bubble";
+    case "artifact":
+      return "square.grid.2x2";
     case "environment":
       return ENVIRONMENT_MACHINE_SYMBOLS[item.machine];
   }
@@ -158,6 +168,8 @@ function groupLabel(
       return resolve(msg("Commands"));
     case "skill":
       return resolve(msg("Skills"));
+    case "artifact":
+      return resolve(msg("Artifacts"));
     case "path":
       return items.every((item) => item.type === "path")
         ? resolve(msg("Files"))

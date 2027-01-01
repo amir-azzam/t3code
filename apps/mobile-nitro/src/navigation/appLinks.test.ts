@@ -1,9 +1,25 @@
 import { describe, expect, it } from "@effect/vitest";
 
+import { buildArtifactImportAppLink } from "@t3tools/shared/artifact";
+
 import { parseAppLink } from "./appLinks.ts";
 import { notificationLinkFromBody, threadDeepLinkOnScreen } from "./notificationLinks.ts";
 
 describe("parseAppLink", () => {
+  it("reads an artifact import link only when it names a share", () => {
+    const url = "https://host.example/shared-artifact#share.signature";
+    const query = new URLSearchParams({ url });
+    for (const link of [
+      buildArtifactImportAppLink(url),
+      `t3nitro://artifact-import?${query}`,
+      `https://app.t3.codes/artifact-import?${query}`,
+    ]) {
+      expect(parseAppLink(link)).toEqual({ kind: "artifact-import", url });
+    }
+    expect(parseAppLink("t3code://artifact-import?url=https%3A%2F%2Fhost.example%2F")).toBeNull();
+    expect(parseAppLink("t3code://artifact-import")).toBeNull();
+  });
+
   it("maps apps/mobile paths across t3nitro, t3code, and https://app.t3.codes", () => {
     expect(parseAppLink("t3nitro://threads/env%201/thread-1")).toEqual({
       kind: "thread",

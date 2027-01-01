@@ -275,6 +275,20 @@ describe("detectComposerTrigger", () => {
       query: text.slice(1),
     });
   });
+
+  it("detects an artifact trigger at a word boundary", () => {
+    for (const text of ["&", "like &quarterly-rev", "(&plan", "请看，&图表"]) {
+      const trigger = detectComposerTrigger(text, text.length);
+      expect(trigger).toMatchObject({ kind: "artifact", rangeStart: text.lastIndexOf("&") });
+      expect(trigger?.query).toBe(text.slice(text.lastIndexOf("&") + 1));
+    }
+  });
+
+  it("leaves ampersands in prose and code alone", () => {
+    for (const text of ["a &&", "&amp;", "R&D", "cmd 2>&1", "&self.x", "a & "]) {
+      expect(detectComposerTrigger(text, text.length)?.kind).not.toBe("artifact");
+    }
+  });
 });
 
 describe("serializeComposerFileLink", () => {

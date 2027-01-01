@@ -24,7 +24,7 @@ import {
   type ResponseContextRecord,
   type ReviewCommentContextRecord,
   type TerminalContextRecord,
-  type ThreadContextRecord,
+  type ReferenceContextRecord,
 } from "@t3tools/contracts/composerContext";
 import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import { mSource, msg, plural as gtPlural, part, select } from "gt-react";
@@ -375,8 +375,8 @@ export function previewAnnotationContextReference(
   };
 }
 
-export function threadContextReference(record: ThreadContextRecord): ComposerContextReference {
-  return { kind: "thread", contextId: record.contextId, label: record.label };
+export function threadContextReference(record: ReferenceContextRecord): ComposerContextReference {
+  return { kind: record.kind, contextId: record.contextId, label: record.label };
 }
 
 export function isResponseContextRecord(
@@ -625,7 +625,7 @@ export function buildMessageContext(input: {
   terminalContexts: ReadonlyArray<TerminalContextDraft>;
   reviewComments: ReadonlyArray<ReviewCommentContext>;
   previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
-  threadContexts?: ReadonlyArray<ThreadContextRecord>;
+  threadContexts?: ReadonlyArray<ReferenceContextRecord>;
   environmentContexts?: ReadonlyArray<EnvironmentContextRecord>;
   replyTo?: ResponseContextRecord | null;
   attachments?: ReadonlyArray<BoundComposerAttachment>;

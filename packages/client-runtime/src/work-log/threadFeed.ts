@@ -567,6 +567,12 @@ export function isLinkRequestActivityGroup(entry: ThreadFeedActivityGroup): bool
   );
 }
 
+export function isArtifactActivityGroup(entry: ThreadFeedActivityGroup): boolean {
+  return (
+    entry.activities.length === 1 && entry.activities[0]?.projectedItem.item.type === "artifact"
+  );
+}
+
 function isUserInputActivityGroup(entry: ThreadFeedActivityGroup): boolean {
   return entry.activities.some((activity) => activity.workEntry.questionAnswer !== undefined);
 }
@@ -611,7 +617,8 @@ function itemIsProminent(item: OrchestrationV2TurnItem): boolean {
     item.type === "secret_request" ||
     item.type === "feedback_request" ||
     item.type === "handoff_request" ||
-    item.type === "link_request"
+    item.type === "link_request" ||
+    item.type === "artifact"
   );
 }
 
@@ -739,6 +746,8 @@ function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
       return "computer";
     case "link_request":
       return "globe";
+    case "artifact":
+      return "code";
   }
 }
 
@@ -819,6 +828,8 @@ function itemSummary(
       return resolve(msg("Move this thread"));
     case "link_request":
       return resolve(msg`Link ${{ target: linkRequestTargetName(item, resolve) }}`);
+    case "artifact":
+      return `${item.artifactTitle} (v${item.version})`;
     case "dynamic_tool": {
       const classified = classifyToolActivity({
         itemType: "dynamic_tool_call",
@@ -898,6 +909,8 @@ function itemPreview(item: OrchestrationV2TurnItem, resolve: M, locale?: string)
       return item.preview.subject;
     case "handoff_request":
       return item.acceptedLabel ?? item.label ?? null;
+    case "artifact":
+      return item.note ?? null;
     case "subagent":
       return item.result ?? item.progress ?? item.prompt;
     case "dynamic_tool":

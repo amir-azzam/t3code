@@ -54,6 +54,7 @@ import { OwnerMessageAuthorContext } from "../chat/TimelineRowParts";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { getDisplayModelName, getTriggerDisplayModelName } from "../chat/providerIconUtils";
 import type { TimelineRow } from "../chat/timelineRowContext";
+import { GuestArtifactsControl } from "./GuestArtifactsControl";
 import { GuestHtmlRender } from "./GuestHtmlRender";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -478,6 +479,7 @@ function GuestThread({
         <h1 className="min-w-0 flex-1 truncate text-sm font-medium" dir={textDirection(title)}>
           {title}
         </h1>
+        <GuestArtifactsControl shareId={shareId} refreshKey={projection.turnItems.length} />
         <ExpiryLabel expiresAt={expiresAt} />
       </header>
       <main className="flex min-h-0 flex-1 flex-col">

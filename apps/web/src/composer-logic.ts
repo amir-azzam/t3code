@@ -37,11 +37,19 @@ export type ComposerSlashCommand =
   | "wrapped";
 export type ComposerSubmissionIntent = "foreground" | "background" | "next" | "alternate";
 
-/** Past a space, an `@` search that no name fits may be prose, so it shows no menu and owns no keys. */
+/**
+ * Past a space, an `@` search that no name fits may be prose, so it shows no menu and owns no keys.
+ * `&` is prose far more often than not, so it shows a menu only for a match.
+ */
 export function isComposerMenuShown(trigger: ComposerTrigger | null, itemCount: number): boolean {
-  return (
-    trigger !== null && (itemCount > 0 || trigger.kind !== "path" || !/\s/u.test(trigger.query))
-  );
+  if (trigger === null) return false;
+  if (itemCount > 0) return true;
+  return trigger.kind !== "artifact" && (trigger.kind !== "path" || !/\s/u.test(trigger.query));
+}
+
+/** A lone `&` highlights no row, so `npm start &` and Enter still sends. */
+export function composerMenuHighlightsFirstItem(trigger: ComposerTrigger | null): boolean {
+  return trigger?.kind !== "artifact" || trigger.query !== "";
 }
 
 export function isPathSuggestionCurrent(

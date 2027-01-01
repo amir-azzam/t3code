@@ -1,3 +1,5 @@
+import { ArtifactKindIcon } from "~/components/artifacts/ArtifactKindIcon";
+import type { artifactContextRecord } from "@t3tools/shared/composerContextReferences";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import type { ComposerPathSearchTarget } from "@t3tools/client-runtime/state/threads";
 import {
@@ -102,6 +104,13 @@ export type ComposerCommandItem =
     }
   | {
       id: string;
+      type: "artifact";
+      artifact: Parameters<typeof artifactContextRecord>[0];
+      label: string;
+      description: string;
+    }
+  | {
+      id: string;
       type: "environment";
       environmentId: EnvironmentId;
       machine: EnvironmentMachineKind;
@@ -147,13 +156,21 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   emptyStateText?: string;
   highlight: ComposerMenuHighlight;
   searchKey: string | null;
+  /** False leaves every row unhighlighted until the user moves to one. */
+  highlightFirst?: boolean;
   onSelect: (item: ComposerCommandItem) => void;
   onDismiss: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
   const { highlight, searchKey } = props;
-  const activeItemId = useComposerMenuActiveItemId(highlight, props.items, searchKey);
+  const highlightFirst = props.highlightFirst !== false;
+  const activeItemId = useComposerMenuActiveItemId(
+    highlight,
+    props.items,
+    searchKey,
+    highlightFirst,
+  );
   const listRef = useRef<HTMLDivElement>(null);
   const [scrollElement, setScrollElement] = useState<HTMLElement | null>(null);
   const highlightScrollTopRef = useRef<number | null>(null);
@@ -252,6 +269,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
       highlight={highlight}
       items={props.items}
       searchKey={searchKey}
+      highlightFirst={highlightFirst}
       index={index}
       itemCount={props.items.length}
       optionId={composerSuggestionOptionId(props.listId, item.id)}
@@ -359,19 +377,25 @@ function HighlightableMenuItem({
   highlight,
   items,
   searchKey,
+  highlightFirst,
   ...row
 }: Omit<ComponentProps<typeof ComposerCommandMenuItem>, "isActive"> & {
   highlight: ComposerMenuHighlight;
   items: ReadonlyArray<ComposerCommandItem>;
   searchKey: string | null;
+  highlightFirst: boolean;
 }) {
   const isActive = useStore(
     highlight,
     (state) =>
       // Only the picked row or the first can be active, so the others skip searching the list.
       (row.index === 0 || state.highlightedItemId === row.item.id) &&
-      resolveComposerMenuActiveItemId({ items, currentSearchKey: searchKey, ...state }) ===
-        row.item.id,
+      resolveComposerMenuActiveItemId({
+        items,
+        currentSearchKey: searchKey,
+        highlightFirst,
+        ...state,
+      }) === row.item.id,
   );
   return <ComposerCommandMenuItem {...row} isActive={isActive} />;
 }
@@ -443,6 +467,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
       {props.item.type === "thread" ? (
         <MessagesSquareIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
       ) : null}
+      {props.item.type === "artifact" ? <ArtifactKindIcon kind={props.item.artifact.kind} /> : null}
       {props.item.type === "environment" ? (
         <EnvironmentMachineIcon
           kind={props.item.machine}
@@ -543,6 +568,7 @@ const LISTBOX_LABEL_BY_TRIGGER: Record<ComposerTriggerKind, string> = {
   "pull-request": msg("Pull requests"),
   "slash-command": msg("Commands"),
   skill: msg("Skills"),
+  artifact: msg("Artifacts"),
 };
 
 const SKILL_SOURCE_ICON_BY_KIND: Record<ProviderSkillSourceKind, LucideIcon> = {

@@ -82,6 +82,9 @@ export function takeCachedAndroidNotificationPath(
  */
 export const FILE_PATH_LINK_PARAM = ":path(.+)";
 
+/** `t3code://artifact-import?url=<share link>`, from a shared artifact's "Open in T3 Code". */
+export const ARTIFACT_IMPORT_LINK_PATH = "artifact-import";
+
 /** Keep the published draft URLs while using the root thread screen. */
 export function restoreDraftLinkState(
   state: PartialState<NavigationState> | undefined,

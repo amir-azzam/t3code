@@ -1898,21 +1898,40 @@ function ChatsContent() {
           field: searchField,
         }}
         {...(headerFilterGroups.length > 0 ? { filters: filterMenu(headerFilterGroups) } : {})}
-        {...(Platform.OS === "android" && hasVisibleThreads && !selectionMode
-          ? {
-              menu: {
-                title: m(msg("More actions")),
-                items: [
+        {...(() => {
+          const artifactsEnvId = searchEnvironmentIds[0];
+          const menuItems = [
+            ...(artifactsEnvId !== undefined
+              ? [
+                  {
+                    id: "artifacts",
+                    title: m(msg("Artifacts")),
+                    icon: "square.stack.3d.up",
+                    onPress: () =>
+                      selectSplitDetail<DetailRoutes, "ArtifactsList">(
+                        stackNavigation,
+                        splitRole,
+                        "ArtifactsList",
+                        { environmentId: artifactsEnvId },
+                      ),
+                  },
+                ]
+              : []),
+            ...(Platform.OS === "android" && hasVisibleThreads && !selectionMode
+              ? [
                   {
                     id: "select-threads",
                     title: m(msg("Select threads")),
                     icon: "checkmark.circle",
                     onPress: () => startMultiSelect(),
                   },
-                ],
-              },
-            }
-          : {})}
+                ]
+              : []),
+          ];
+          return menuItems.length > 0
+            ? { menu: { title: m(msg("More actions")), items: menuItems } }
+            : {};
+        })()}
         railCompose
       />
       {hasAnyThreads ? (

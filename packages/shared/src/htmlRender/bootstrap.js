@@ -13,6 +13,7 @@ import {
 function applyTheme(sheet, theme) {
   if (!theme?.variables || typeof theme.variables !== "object") return;
   const scheme = theme.appearance === "light" ? "light" : "dark";
+  document.documentElement.classList.toggle("dark", scheme === "dark");
   let css = `:root{color-scheme:${scheme};`;
   for (const [name, value] of Object.entries(theme.variables)) {
     if (/^--[a-z0-9-]+$/.test(name))

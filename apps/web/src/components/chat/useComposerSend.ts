@@ -31,7 +31,7 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   ComposerContextRecord,
   ResponseContextRecord,
-  ThreadContextRecord,
+  ReferenceContextRecord,
 } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
@@ -677,7 +677,7 @@ export function useComposerSend(input: ComposerSendInput) {
     };
     const warnStrandedThreadContext = (
       text: string,
-      records: ReadonlyArray<ThreadContextRecord>,
+      records: ReadonlyArray<ReferenceContextRecord>,
     ) => {
       const strandedThread = threadContextsOutsideEnvironment({
         text,

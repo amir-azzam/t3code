@@ -9,6 +9,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  composerMenuHighlightsFirstItem,
   clampCollapsedComposerCursor,
   collapseExpandedComposerCursor,
   composerSubmissionIntentForKey,
@@ -16,6 +17,7 @@ import {
   composerStateAtPromptEnd,
   expandCollapsedComposerCursor,
 } from "./composer-logic";
+import { resolveComposerMenuActiveItemId } from "./components/chat/composerMenuHighlight";
 import { carryDisplacedCustomAnswerIntoPrompt } from "./pendingUserInput";
 import { formatTerminalContextReference } from "./lib/terminalContext";
 
@@ -304,5 +306,28 @@ describe("assistant citation cursor offsets", () => {
       ).toBe(cursor);
     }
     expect(clampCollapsedComposerCursor(text, Number.POSITIVE_INFINITY)).toBe(collapsedLength);
+  });
+});
+
+describe("& menu highlight", () => {
+  const items = [{ id: "artifact:thread:dash" }];
+  // The visual highlight and Enter both resolve the highlighted row this way.
+  const activeFor = (query: string) =>
+    resolveComposerMenuActiveItemId({
+      items,
+      highlightedItemId: null,
+      highlightedSearchKey: null,
+      currentSearchKey: query,
+      highlightFirst: composerMenuHighlightsFirstItem({
+        kind: "artifact",
+        query,
+        rangeStart: 0,
+        rangeEnd: query.length + 1,
+      }),
+    });
+
+  it("highlights nothing for a lone & and the first match once a query is typed", () => {
+    expect(activeFor("")).toBeNull();
+    expect(activeFor("dash")).toBe("artifact:thread:dash");
   });
 });

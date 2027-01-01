@@ -1887,6 +1887,16 @@ export const Composer = memo(function Composer(props: {
       });
       return;
     }
+    if (record?.kind === "artifact") {
+      navigation.navigate("Artifact", {
+        environmentId: record.environmentId,
+        threadId: record.threadId,
+        artifactId: record.artifactId,
+        title: record.title,
+        version: record.artifactVersion,
+      });
+      return;
+    }
     const token = reference ? undefined : collectComposerInlineTokens(`${source} `)[0];
     const path =
       record?.kind === "mention" ? record.path : token?.type === "mention" ? token.value : null;

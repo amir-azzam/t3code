@@ -161,3 +161,7 @@ export const GUEST_ATTACHMENT_ROUTE = `${GUEST_ROUTE_PREFIX}/attachment`;
  * `?share=<share id>&path=<absolute path>`.
  */
 export const GUEST_MEDIA_ROUTE = `${GUEST_ROUTE_PREFIX}/media`;
+/** Lists current unhidden artifact heads in the shared thread: `?share=<share id>`. */
+export const GUEST_ARTIFACTS_LIST_ROUTE = `${GUEST_ROUTE_PREFIX}/artifacts`;
+/** Serves the current unhidden latest version of one artifact with strict CSP: `?share=<share id>&id=<artifact id>`. */
+export const GUEST_ARTIFACT_ROUTE = `${GUEST_ROUTE_PREFIX}/artifact`;

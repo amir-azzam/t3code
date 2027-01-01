@@ -1,7 +1,7 @@
 import { parseMarkdownFileLink, SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
 import { trimMessageText } from "./model.ts";
 
-export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill";
+export type ComposerTriggerKind = "artifact" | "path" | "pull-request" | "slash-command" | "skill";
 export type ComposerSlashCommand = "model" | "plan" | "default";
 
 export interface ComposerTrigger {
@@ -130,6 +130,23 @@ function detectComposerPullRequestTrigger(token: string, cursor: number) {
   };
 }
 
+// `&` starts a word, so `&&`, `R&D`, `2>&1` and `&self.x` stay prose.
+const ARTIFACT_TRIGGER_PATTERN = new RegExp(
+  String.raw`(?:^|(?<=[\p{Ps}"'\x60])|(?<=${SCRIPT_PUNCTUATION.source}))&([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)?$`,
+  "u",
+);
+
+function detectComposerArtifactTrigger(token: string, tokenStart: number, cursor: number) {
+  const match = ARTIFACT_TRIGGER_PATTERN.exec(token);
+  if (!match) return null;
+  return {
+    kind: "artifact" as const,
+    query: match[1] ?? "",
+    rangeStart: tokenStart + match.index,
+    rangeEnd: cursor,
+  };
+}
+
 // Skill chips also start right after full-width punctuation, as in `请用，$review`.
 const SKILL_TRIGGER_PATTERN = new RegExp(
   String.raw`(?:^|(?<=${SCRIPT_PUNCTUATION.source}))\p{Sc}((?:(?!${SCRIPT_PUNCTUATION.source})\S)*)$`,
@@ -217,6 +234,8 @@ export function detectComposerTrigger(
   }
   const pullRequestTrigger = detectComposerPullRequestTrigger(token, cursor);
   if (pullRequestTrigger) return pullRequestTrigger;
+  const artifactTrigger = detectComposerArtifactTrigger(token, tokenStart, cursor);
+  if (artifactTrigger) return artifactTrigger;
   const skillTrigger = detectComposerSkillTrigger(token, tokenStart, cursor);
   if (skillTrigger !== undefined) return skillTrigger;
   return detectComposerPathTrigger(token, tokenStart, cursor);

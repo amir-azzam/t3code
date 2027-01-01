@@ -15916,3 +15916,97 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       }),
   );
 });
+
+it.effect("a fork of a fork keeps inherited artifacts and their hidden state", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const at = DateTime.makeUnsafe(Date.UTC(2026, 11, 14, 12));
+    const a = ThreadId.make("thread:artifact-fork:a");
+    const b = ThreadId.make("thread:artifact-fork:b");
+    const c = ThreadId.make("thread:artifact-fork:c");
+
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_runs (
+        run_id, thread_id, ordinal, provider, status, requested_at, payload_json
+      )
+      VALUES
+        ('run:artifact-fork:a1', ${a}, 1, 'codex', 'completed', '2026-12-14T12:00:00.000Z', '{}'),
+        ('run:artifact-fork:a2', ${a}, 2, 'codex', 'completed', '2026-12-14T12:01:00.000Z', '{}'),
+        ('run:artifact-fork:b1', ${b}, 1, 'codex', 'completed', '2026-12-14T12:02:00.000Z', '{}')
+    `;
+    for (const [artifactId, runId, createdSeq] of [
+      ["doc", "run:artifact-fork:a1", 1],
+      ["secret", "run:artifact-fork:a1", 2],
+      ["late", "run:artifact-fork:a2", 3],
+    ] as const) {
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_artifact_versions (
+          thread_id, artifact_id, version, kind, title, source_attachment_id, vendor_libs_json,
+          size_bytes, source_thread_id, run_id, anchor_run_id, created_at, created_seq
+        ) VALUES (
+          ${a}, ${artifactId}, 1, 'markdown', ${artifactId}, 'attachment', '[]',
+          1, ${a}, ${runId}, ${runId}, '2026-12-14T12:00:00.000Z', ${createdSeq}
+        )
+      `;
+    }
+    for (const artifactId of ["secret", "late"]) {
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_artifact_visibility (
+          thread_id, artifact_id, hidden_at, updated_seq
+        ) VALUES (${a}, ${artifactId}, '2026-12-14T12:03:00.000Z', 4)
+      `;
+    }
+
+    const fork = (sourceThreadId: ThreadId, targetThreadId: ThreadId, runId: string) =>
+      store.apply({
+        id: EventId.make(`event:artifact-fork:${targetThreadId}`),
+        type: "context-transfer.created",
+        threadId: targetThreadId,
+        occurredAt: at,
+        payload: {
+          id: ContextTransferId.make(`transfer:artifact-fork:${targetThreadId}`),
+          type: "fork",
+          sourceThreadId,
+          targetThreadId,
+          sourcePoint: { threadId: sourceThreadId, runId: RunId.make(runId) },
+          basePoint: null,
+          sourceProviderInstanceId: providerInstanceId,
+          targetProviderInstanceId: providerInstanceId,
+          targetRunId: null,
+          status: "pending",
+          resolution: null,
+          createdBy: "user",
+          error: null,
+          createdAt: at,
+          updatedAt: at,
+          consumedAt: null,
+        },
+      });
+    yield* fork(a, b, "run:artifact-fork:a1");
+    yield* fork(b, c, "run:artifact-fork:b1");
+    // A rewind of the first thread never reaches its forks.
+    yield* sql`
+      UPDATE orchestration_v2_projection_runs SET status = 'rolled_back' WHERE thread_id = ${a}
+    `;
+
+    for (const threadId of [b, c]) {
+      const versions = yield* sql<{ readonly artifact_id: string }>`
+        SELECT artifact_id FROM orchestration_v2_projection_artifact_versions
+        WHERE thread_id = ${threadId} ORDER BY artifact_id
+      `;
+      assert.deepStrictEqual(
+        versions.map((row) => row.artifact_id),
+        ["doc", "secret"],
+      );
+      const hidden = yield* sql<{ readonly artifact_id: string }>`
+        SELECT artifact_id FROM orchestration_v2_projection_artifact_visibility
+        WHERE thread_id = ${threadId} AND hidden_at IS NOT NULL
+      `;
+      assert.deepStrictEqual(
+        hidden.map((row) => row.artifact_id),
+        ["secret"],
+      );
+    }
+  }).pipe(Effect.provide(layerTest)),
+);

@@ -1,4 +1,6 @@
+import type { ThreadArtifactsListResult } from "@t3tools/contracts/artifact";
 import {
+  ArtifactId,
   CommandId,
   GuestMessageId,
   GuestShareId,
@@ -39,6 +41,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import * as ArtifactService from "../artifacts/ArtifactService.ts";
 import { base64UrlDecodeUtf8, base64UrlEncode, timingSafeEqualBase64Url } from "../auth/utils.ts";
 import * as HistoryReads from "../diagnostics/HistoryReads.ts";
 import * as PayloadSigner from "../auth/PayloadSigner.ts";
@@ -223,6 +226,15 @@ export class GuestShareService extends Context.Service<
       session: string,
       path: string,
     ) => Effect.Effect<{ readonly path: string; readonly mimeType: string }, GuestShareAccessError>;
+    /** Current unhidden artifact heads in the shared thread (latest versions only). */
+    readonly artifacts: (
+      session: string,
+    ) => Effect.Effect<ThreadArtifactsListResult, GuestShareAccessError>;
+    /** Current unhidden latest version of one artifact, re-authorized on every fetch. */
+    readonly artifactDocument: (
+      session: string,
+      artifactId: string,
+    ) => Effect.Effect<{ readonly title: string; readonly html: string }, GuestShareAccessError>;
   }
 >()("t3/guest/GuestShareService") {}
 
@@ -245,10 +257,17 @@ const threadOf = (event: OrchestrationV2DomainEvent): OrchestrationV2AppThread |
   }
 };
 
-/** Guests see the command preview and changed filenames, without host log paths or file diffs. */
+/** Guests see the command preview and changed filenames, without host log paths, file diffs, or artifact tool payloads. */
 const guestTurnItem = (item: OrchestrationV2TurnItem): OrchestrationV2TurnItem => {
   if (item.type === "command_execution" && item.savedOutputPath) {
     return { ...item, savedOutputPath: null };
+  }
+  if (
+    item.type === "dynamic_tool" &&
+    (item.toolName === "artifact_publish" || item.toolName === "artifact_read")
+  ) {
+    // Redact artifact tool arguments and results so earlier/deleted drafts never leak to guests.
+    return { ...item, input: {}, output: undefined, outputOmitted: true };
   }
   if (item.type !== "file_change") return item;
   const { diffStr: _diff, oldStr: _old, newStr: _new, ...shown } = item;
@@ -270,6 +289,7 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const analytics = yield* AnalyticsService.AnalyticsService;
   const documents = yield* DocumentText.DocumentText;
+  const artifactService = yield* Effect.serviceOption(ArtifactService.ArtifactService);
   const signer = yield* PayloadSigner.make(SIGNING_SECRET_NAME);
   /** A truncated HMAC keeps invite links short. 128 bits is still far beyond guessing range. */
   const inviteSignature = (shareId: string) =>
@@ -916,6 +936,31 @@ const make = Effect.gen(function* () {
     return { path, mimeType };
   });
 
+  const artifacts = Effect.fn("GuestShareService.artifacts")(function* (session: string) {
+    const { thread } = yield* authorize(session, "session");
+    if (Option.isNone(artifactService)) {
+      return { threadId: thread.id, artifacts: [] } satisfies ThreadArtifactsListResult;
+    }
+    return yield* artifactService.value
+      .list({ threadId: thread.id, includeHidden: false })
+      .pipe(Effect.mapError(() => unavailable));
+  });
+
+  const artifactDocument = Effect.fn("GuestShareService.artifactDocument")(function* (
+    session: string,
+    artifactId: string,
+  ) {
+    const { thread } = yield* authorize(session, "session");
+    if (Option.isNone(artifactService)) return yield* unavailable;
+    return yield* artifactService.value
+      .readStandaloneHtml({
+        threadId: thread.id,
+        artifactId: ArtifactId.make(artifactId),
+        requireCurrentUnhiddenHead: true,
+      })
+      .pipe(Effect.mapError(() => unavailable));
+  });
+
   return GuestShareService.of({
     create,
     redeem,
@@ -928,6 +973,8 @@ const make = Effect.gen(function* () {
     commandOutput,
     attachment,
     media,
+    artifacts,
+    artifactDocument,
   });
 });
 

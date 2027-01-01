@@ -22,6 +22,7 @@ import {
 
 export interface SidebarThreadHeaderProps {
   hasProjects: boolean;
+  artifactsAction?: ReactNode;
   projectScope: ReactNode;
   onNewThread: (event: ReactMouseEvent) => void;
   newThreadDisabled: boolean;
@@ -41,6 +42,7 @@ export interface SidebarThreadHeaderProps {
 
 export function SidebarThreadHeader({
   hasProjects,
+  artifactsAction,
   projectScope,
   onNewThread,
   newThreadDisabled,
@@ -93,6 +95,7 @@ export function SidebarThreadHeader({
         ) : null}
       </div>
       <div className="flex shrink-0 items-center">
+        {artifactsAction}
         {hasProjects ? projectScope : null}
         <SidebarHeaderIconButton
           label={gt`New thread`}
@@ -168,12 +171,14 @@ function SidebarSearchInput({
 export function SidebarHeaderIconButton({
   label,
   tooltip = label,
+  isActive,
   className,
   children,
   ...rest
 }: {
   label: string;
   tooltip?: ReactNode;
+  isActive?: boolean;
   className?: string | undefined;
   children?: ReactNode;
 } & Omit<
@@ -187,6 +192,7 @@ export function SidebarHeaderIconButton({
           size="icon"
           type="button"
           aria-label={label}
+          {...(isActive !== undefined ? { isActive } : {})}
           {...rest}
           className={cn("relative size-7 shrink-0 not-pointer-fine:overflow-visible", className)}
         />

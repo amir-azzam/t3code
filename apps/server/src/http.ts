@@ -60,6 +60,10 @@ import * as OtlpTracer from "effect/observability/OtlpTracer";
 import * as OtlpSerialization from "effect/observability/OtlpSerialization";
 
 import * as ServerConfig from "./config.ts";
+import {
+  ARTIFACT_RUNTIME_ROUTE_PREFIX,
+  getArtifactVendorBundleByHash,
+} from "./artifacts/ArtifactRuntimeAssets.ts";
 import { ASSET_ROUTE_PREFIX, readMcpAppHtml, resolveAsset } from "./assets/AssetAccess.ts";
 import { sourceControlMediaResponse } from "./assets/sourceControlMediaResponse.ts";
 import { statMediaFile, streamMediaFile, type OpenMediaFile } from "./assets/MediaFile.ts";
@@ -850,6 +854,42 @@ export const withRootRequestSpans = <A, E, R>(layer: Layer.Layer<A, E, R>) =>
       ),
     ),
   );
+
+export const layerArtifactRuntimeRoute = HttpRouter.add(
+  "GET",
+  `${ARTIFACT_RUNTIME_ROUTE_PREFIX}/*`,
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const url = requestUrl(request);
+    if (Option.isNone(url)) {
+      return HttpServerResponse.text("Bad Request", { status: 400 });
+    }
+    const suffix = url.value.pathname.slice(`${ARTIFACT_RUNTIME_ROUTE_PREFIX}/`.length);
+    const separatorIndex = suffix.indexOf("/");
+    if (separatorIndex <= 0) {
+      return HttpServerResponse.text("Not Found", { status: 404 });
+    }
+    const hash = suffix.slice(0, separatorIndex);
+    const fileName = suffix.slice(separatorIndex + 1);
+    const bundle = yield* getArtifactVendorBundleByHash(hash, fileName);
+    if (bundle === null) {
+      return HttpServerResponse.text("Not Found", { status: 404 });
+    }
+    const etag = `"${bundle.hash}"`;
+    const headers = {
+      "cache-control": "public, max-age=31536000, immutable",
+      "x-content-type-options": "nosniff",
+      etag,
+    };
+    if (matchesIfNoneMatch(request.headers["if-none-match"], etag)) {
+      return HttpServerResponse.empty({ status: 304, headers });
+    }
+    return HttpServerResponse.text(bundle.code, {
+      contentType: "application/javascript; charset=utf-8",
+      headers,
+    });
+  }),
+);
 
 export const layerAssetRoute = HttpRouter.add(
   "GET",

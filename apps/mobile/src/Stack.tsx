@@ -20,7 +20,7 @@ import { useResolveClassNames } from "uniwind";
 
 import { AppText as Text } from "./components/ui/AppText";
 import { androidWorkspaceDestinationAnimation } from "./lib/android-workspace-navigation";
-import { FILE_PATH_LINK_PARAM } from "./lib/appLinking";
+import { ARTIFACT_IMPORT_LINK_PATH, FILE_PATH_LINK_PARAM } from "./lib/appLinking";
 import { getCompactBrandHeaderOptions } from "./features/layout/workspace/brand-header-options";
 import { WorkspaceConnectionStatusProvider } from "./features/home/WorkspaceConnectionTitle";
 import { WorkspaceRootScreen } from "./features/layout/workspace/WorkspaceRootScreen";
@@ -82,6 +82,9 @@ import {
   FullscreenThreadRouteScreen,
   ThreadRouteScreen,
 } from "./features/threads/ThreadRouteScreen";
+import { ArtifactScreen } from "./features/threads/ArtifactScreen";
+import { ArtifactsListScreen } from "./features/threads/ArtifactsListScreen";
+import { ImportArtifactScreen } from "./features/threads/ImportArtifactScreen";
 import { McpAppFullscreenScreen } from "./features/threads/McpAppFullscreenScreen";
 import { ConnectionsRouteScreen } from "./features/connection/ConnectionsRouteScreen";
 import { WelcomeRouteScreen } from "./features/connection/WelcomeRouteScreen";
@@ -947,6 +950,21 @@ const RootStackConfig = createWorkspaceStackNavigator({
       screen: McpAppFullscreenScreen,
       linking: `${THREAD_LINKING_PREFIX}/apps/:itemId`,
       options: { ...modalRoute({ header: "solid" }), gestureEnabled: false },
+    }),
+    ThreadArtifact: createNativeStackScreen({
+      screen: ArtifactScreen,
+      linking: `${THREAD_LINKING_PREFIX}/artifacts/:artifactId`,
+      options: { ...modalRoute({ header: "solid" }), gestureEnabled: false },
+    }),
+    ImportArtifact: createNativeStackScreen({
+      screen: ImportArtifactScreen,
+      linking: ARTIFACT_IMPORT_LINK_PATH,
+      options: modalRoute({ header: "solid" }),
+    }),
+    ArtifactsList: createNativeStackScreen({
+      screen: ArtifactsListScreen,
+      linking: "environments/:environmentId/artifacts",
+      options: modalRoute({ header: "solid" }),
     }),
     ThreadAttachment: createNativeStackScreen({
       screen: AttachmentFileScreen,

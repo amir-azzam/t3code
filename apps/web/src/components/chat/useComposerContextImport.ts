@@ -454,7 +454,9 @@ export function useComposerContextImport(input: {
                     ? existing.record.id
                     : undefined,
                 })
-              : existing?.kind === "thread" || existing?.kind === "environment"
+              : existing?.kind === "thread" ||
+                  existing?.kind === "environment" ||
+                  existing?.kind === "artifact"
                 ? existing.record
                 : existing
                   ? (uploadedContextRecordFromDraft(existing) ?? undefined)
@@ -535,6 +537,14 @@ export function useComposerContextImport(input: {
             appendReference: false,
           });
           rewritten.set(record.contextId, imported.contextId);
+          break;
+        }
+        case "artifact": {
+          // The agent reads artifacts on its own server only.
+          if (record.environmentId !== environmentId) break;
+          addComposerDraftThreadContexts(threadDraftTarget, [record], {
+            appendReference: false,
+          });
           break;
         }
         case "environment": {

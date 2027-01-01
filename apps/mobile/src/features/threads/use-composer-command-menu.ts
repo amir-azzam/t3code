@@ -1,3 +1,11 @@
+import {
+  composerArtifactItem,
+  matchComposerArtifactItems,
+} from "@t3tools/client-runtime/composerArtifactItems";
+import type {
+  EnvironmentArtifactsListResult,
+  ThreadArtifactsListResult,
+} from "@t3tools/contracts/artifact";
 import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
 import {
   composerSearchQuery,
@@ -22,11 +30,16 @@ import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import type { ForkLatest } from "@t3tools/client-runtime/state/composer-dispatch";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 
+const NO_THREAD_ARTIFACTS = Atom.make(AsyncResult.initial<ThreadArtifactsListResult, never>(false));
+const NO_ENVIRONMENT_ARTIFACTS = Atom.make(
+  AsyncResult.initial<EnvironmentArtifactsListResult, never>(false),
+);
 const EMPTY_THREAD_SHELLS: ReadonlyArray<EnvironmentThreadShell> = [];
 const EMPTY_ENVIRONMENTS: ReadonlyArray<ComposerEnvironmentCandidate> = [];
 const EMPTY_PROJECTS: ReadonlyArray<ComposerProjectCandidate> = [];
 const NO_LINKED_ENVIRONMENTS: ReadonlyMap<EnvironmentId, string> = new Map();
 import {
+  artifactContextRecord,
   formatComposerContextReference,
   isInsideMarkdownCode,
   threadContextRecord,
@@ -75,8 +88,10 @@ import {
   formatComposerModelMention,
   rankComposerModelMentions,
 } from "@t3tools/client-runtime/composer-model-mentions";
-import { useAtomRefresh } from "@effect/atom-react";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import { artifactEnvironment } from "../../state/artifacts";
 import { mSource, msg, useGT, useMessages } from "gt-react-native";
 import { useEffect, useState } from "react";
 
@@ -483,6 +498,19 @@ export function useComposerCommandMenu({
     pathQuery,
     { titlesOnly: true },
   );
+  const threadArtifacts = useAtomValue(
+    trigger?.kind === "artifact" && environmentId && currentThreadId
+      ? artifactEnvironment.subscribeList({
+          environmentId,
+          input: { threadId: currentThreadId },
+        })
+      : NO_THREAD_ARTIFACTS,
+  );
+  const environmentArtifacts = useAtomValue(
+    trigger?.kind === "artifact" && environmentId
+      ? artifactEnvironment.subscribeEnvironmentList({ environmentId, input: { limit: 100 } })
+      : NO_ENVIRONMENT_ARTIFACTS,
+  );
   const pullRequestSearch = useComposerPullRequestSearch({
     environmentId,
     projectId: pullRequestProjectId,
@@ -645,6 +673,24 @@ export function useComposerCommandMenu({
         label: skill.displayName ?? skill.name,
         description: skill.shortDescription ?? skill.description ?? "",
       }));
+    }
+
+    if (trigger.kind === "artifact") {
+      return environmentId
+        ? matchComposerArtifactItems({
+            threadArtifacts: AsyncResult.isSuccess(threadArtifacts)
+              ? threadArtifacts.value.artifacts
+              : [],
+            environmentArtifacts: AsyncResult.isSuccess(environmentArtifacts)
+              ? environmentArtifacts.value.artifacts
+              : [],
+            currentThreadId,
+            query: trigger.query,
+          }).map((match) => ({
+            ...composerArtifactItem(match, environmentId, gt`This thread`),
+            type: "artifact" as const,
+          }))
+        : [];
     }
 
     if (trigger.kind === "path") {
@@ -861,6 +907,35 @@ export function useComposerCommandMenu({
       );
       if (!shell) return;
       const record = threadContextRecord(item.thread, shell.title);
+      const existing = getComposerDraftSnapshot(ownerKey).context?.records ?? [];
+      const alreadyAttached = existing.some((entry) => entry.contextId === record.contextId);
+      if (!alreadyAttached && existing.length >= COMPOSER_CONTEXT_MAX_RECORDS) {
+        Dialog.alert(
+          gt`Too many context items`,
+          gt`Remove some context from the draft and try again.`,
+        );
+        return;
+      }
+      const result = replaceTextRange(
+        text,
+        active.rangeStart,
+        active.rangeEnd,
+        `${formatComposerContextReference(record)} `,
+      );
+      onChangeDraftMessage(result.text);
+      if (!alreadyAttached) {
+        const draft = getComposerDraftSnapshot(ownerKey);
+        setComposerDraftContext(ownerKey, {
+          version: 1,
+          records: [...(draft.context?.records ?? []), record],
+        });
+      }
+      setSelection({ start: result.cursor, end: result.cursor });
+      return;
+    }
+    if (item.type === "artifact") {
+      if (!ownerKey || active.kind !== "artifact") return;
+      const record = artifactContextRecord(item.artifact);
       const existing = getComposerDraftSnapshot(ownerKey).context?.records ?? [];
       const alreadyAttached = existing.some((entry) => entry.contextId === record.contextId);
       if (!alreadyAttached && existing.length >= COMPOSER_CONTEXT_MAX_RECORDS) {

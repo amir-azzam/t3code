@@ -500,6 +500,35 @@ import {
   ScheduledTaskMutationResult,
 } from "./scheduledTask.ts";
 import {
+  ArtifactError,
+  ThreadArtifactDiffInput,
+  ThreadArtifactDiffResult,
+  ThreadArtifactDocumentInput,
+  ThreadArtifactDocumentResult,
+  EnvironmentArtifactsListInput,
+  EnvironmentArtifactsListResult,
+  ThreadArtifactRestoreInput,
+  ThreadArtifactRestoreResult,
+  ThreadArtifactSetVisibilityInput,
+  ThreadArtifactSetVisibilityResult,
+  ThreadArtifactSourceInput,
+  ThreadArtifactSourceResult,
+  ThreadArtifactsListInput,
+  ThreadArtifactsListResult,
+  ThreadArtifactVersionsInput,
+  ThreadArtifactVersionsResult,
+} from "./artifact.ts";
+import {
+  ArtifactShareCreateInput,
+  ArtifactShareCreateResult,
+  ArtifactShareError,
+  ArtifactShareGetUrlsInput,
+  ArtifactShareRevokeInput,
+  ArtifactSharesListResult,
+  ThreadArtifactImportInput,
+  ThreadArtifactImportResult,
+} from "./artifactShare.ts";
+import {
   HomeWidgetApplyEditsInput,
   HomeWidgetApplyEditsResult,
   HomeWidgetDeleteInput,
@@ -728,6 +757,21 @@ export const WS_METHODS = {
   homeWidgetsSubscribe: "homeWidgets.subscribe",
   homeWidgetsDelete: "homeWidgets.delete",
   homeWidgetsApplyEdits: "homeWidgets.applyEdits",
+  threadArtifactsSubscribe: "threadArtifacts.subscribe",
+  threadArtifactsList: "threadArtifacts.list",
+  environmentArtifactsSubscribe: "environmentArtifacts.subscribe",
+  environmentArtifactsList: "environmentArtifacts.list",
+  threadArtifactsVersions: "threadArtifacts.versions",
+  threadArtifactsReadSource: "threadArtifacts.readSource",
+  threadArtifactsReadDocument: "threadArtifacts.readDocument",
+  threadArtifactsDiff: "threadArtifacts.diff",
+  threadArtifactsRestore: "threadArtifacts.restore",
+  threadArtifactsSetVisibility: "threadArtifacts.setVisibility",
+  threadArtifactsImport: "threadArtifacts.import",
+  artifactSharesCreate: "artifactShares.create",
+  artifactSharesList: "artifactShares.list",
+  artifactSharesGetUrls: "artifactShares.getUrls",
+  artifactSharesRevoke: "artifactShares.revoke",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
   scheduledTasksDelete: "scheduledTasks.delete",
@@ -2747,6 +2791,97 @@ const WsHomeWidgetsApplyEditsRpc = Rpc.make(WS_METHODS.homeWidgetsApplyEdits, {
   error: Schema.Union([HomeWidgetError, EnvironmentAuthorizationError]),
 });
 
+const WsThreadArtifactsSubscribeRpc = Rpc.make(WS_METHODS.threadArtifactsSubscribe, {
+  payload: ThreadArtifactsListInput,
+  success: ThreadArtifactsListResult,
+  error: Schema.Union([ArtifactError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsEnvironmentArtifactsSubscribeRpc = Rpc.make(WS_METHODS.environmentArtifactsSubscribe, {
+  payload: EnvironmentArtifactsListInput,
+  success: EnvironmentArtifactsListResult,
+  error: Schema.Union([ArtifactError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsEnvironmentArtifactsListRpc = Rpc.make(WS_METHODS.environmentArtifactsList, {
+  payload: EnvironmentArtifactsListInput,
+  success: EnvironmentArtifactsListResult,
+  error: Schema.Union([ArtifactError, EnvironmentAuthorizationError]),
+});
+
+const WsThreadArtifactsListRpc = Rpc.make(WS_METHODS.threadArtifactsList, {
+  payload: ThreadArtifactsListInput,
+  success: ThreadArtifactsListResult,
+  error: Schema.Union([ArtifactError, EnvironmentAuthorizationError]),
+});
+
+const WsThreadArtifactsVersionsRpc = Rpc.make(WS_METHODS.threadArtifactsVersions, {
+  payload: ThreadArtifactVersionsInput,
+  success: ThreadArtifactVersionsResult,
+  error: Schema.Union([ArtifactError, EnvironmentAuthorizationError]),
+});
+
+const WsThreadArtifactsReadSourceRpc = Rpc.make(WS_METHODS.threadArtifactsReadSource, {
+  payload: ThreadArtifactSourceInput,
+  success: ThreadArtifactSourceResult,
+  error: Schema.Union([ArtifactError, EnvironmentAuthorizationError]),
+});
+
+const WsThreadArtifactsReadDocumentRpc = Rpc.make(WS_METHODS.threadArtifactsReadDocument, {
+  payload: ThreadArtifactDocumentInput,
+  success: ThreadArtifactDocumentResult,
+  error: Schema.Union([ArtifactError, EnvironmentAuthorizationError]),
+});
+
+const WsThreadArtifactsDiffRpc = Rpc.make(WS_METHODS.threadArtifactsDiff, {
+  payload: ThreadArtifactDiffInput,
+  success: ThreadArtifactDiffResult,
+  error: Schema.Union([ArtifactError, EnvironmentAuthorizationError]),
+});
+
+const WsThreadArtifactsRestoreRpc = Rpc.make(WS_METHODS.threadArtifactsRestore, {
+  payload: ThreadArtifactRestoreInput,
+  success: ThreadArtifactRestoreResult,
+  error: Schema.Union([ArtifactError, EnvironmentAuthorizationError]),
+});
+
+const WsThreadArtifactsSetVisibilityRpc = Rpc.make(WS_METHODS.threadArtifactsSetVisibility, {
+  payload: ThreadArtifactSetVisibilityInput,
+  success: ThreadArtifactSetVisibilityResult,
+  error: Schema.Union([ArtifactError, EnvironmentAuthorizationError]),
+});
+
+const WsThreadArtifactsImportRpc = Rpc.make(WS_METHODS.threadArtifactsImport, {
+  payload: ThreadArtifactImportInput,
+  success: ThreadArtifactImportResult,
+  error: Schema.Union([ArtifactShareError, EnvironmentAuthorizationError]),
+});
+
+const WsArtifactSharesCreateRpc = Rpc.make(WS_METHODS.artifactSharesCreate, {
+  payload: ArtifactShareCreateInput,
+  success: ArtifactShareCreateResult,
+  error: Schema.Union([ArtifactShareError, EnvironmentAuthorizationError]),
+});
+
+const WsArtifactSharesListRpc = Rpc.make(WS_METHODS.artifactSharesList, {
+  payload: Schema.Struct({}),
+  success: ArtifactSharesListResult,
+  error: Schema.Union([ArtifactShareError, EnvironmentAuthorizationError]),
+});
+
+const WsArtifactSharesGetUrlsRpc = Rpc.make(WS_METHODS.artifactSharesGetUrls, {
+  payload: ArtifactShareGetUrlsInput,
+  success: ArtifactShareCreateResult,
+  error: Schema.Union([ArtifactShareError, EnvironmentAuthorizationError]),
+});
+
+const WsArtifactSharesRevokeRpc = Rpc.make(WS_METHODS.artifactSharesRevoke, {
+  payload: ArtifactShareRevokeInput,
+  error: Schema.Union([ArtifactShareError, EnvironmentAuthorizationError]),
+});
+
 const WsGuestShareCreateRpc = Rpc.make(WS_METHODS.guestShareCreate, {
   payload: GuestShareCreateInput,
   success: GuestShareCreateResult,
@@ -2920,6 +3055,21 @@ export const WsRpcGroup = RpcGroup.make(
   WsHomeWidgetsSubscribeRpc,
   WsHomeWidgetsDeleteRpc,
   WsHomeWidgetsApplyEditsRpc,
+  WsThreadArtifactsSubscribeRpc,
+  WsEnvironmentArtifactsSubscribeRpc,
+  WsEnvironmentArtifactsListRpc,
+  WsThreadArtifactsListRpc,
+  WsThreadArtifactsVersionsRpc,
+  WsThreadArtifactsReadSourceRpc,
+  WsThreadArtifactsReadDocumentRpc,
+  WsThreadArtifactsDiffRpc,
+  WsThreadArtifactsRestoreRpc,
+  WsThreadArtifactsSetVisibilityRpc,
+  WsThreadArtifactsImportRpc,
+  WsArtifactSharesCreateRpc,
+  WsArtifactSharesListRpc,
+  WsArtifactSharesGetUrlsRpc,
+  WsArtifactSharesRevokeRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,
   WsScheduledTasksDeleteRpc,

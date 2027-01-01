@@ -4,6 +4,8 @@ import { WorkLogBlock } from "./WorkLog";
 import { use } from "react";
 import { V2LifecycleRow } from "./V2LifecycleRow";
 import { FeedbackRequestCard } from "./FeedbackRequestCard";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { ArtifactTimelineCard } from "./ArtifactTimelineCard";
 import { HandoffRequestCard } from "./HandoffRequestCard";
 import { LinkRequestCard } from "./LinkRequestCard";
 import { SecretRequestCard } from "./SecretRequestCard";
@@ -82,6 +84,18 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
         environmentId={ctx.activeThreadEnvironmentId}
         item={item}
         visibility={visibility}
+      />
+    );
+  }
+  if (item.type === "artifact") {
+    return (
+      <ArtifactTimelineCard
+        threadRef={scopeThreadRef(ctx.activeThreadEnvironmentId, item.threadId)}
+        artifactId={item.artifactId}
+        title={item.artifactTitle}
+        kind={item.kind}
+        version={item.version}
+        note={item.note}
       />
     );
   }

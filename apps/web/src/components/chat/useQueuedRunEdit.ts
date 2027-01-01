@@ -19,8 +19,8 @@ import {
 import type {
   ComposerContextRecord,
   EnvironmentContextRecord,
+  ReferenceContextRecord,
   ResponseContextRecord,
-  ThreadContextRecord,
 } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
@@ -98,7 +98,7 @@ interface QueuedRunEditContent {
   readonly terminalContexts: ReadonlyArray<TerminalContextDraft>;
   readonly reviewComments: ReadonlyArray<ReviewCommentContext>;
   readonly previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
-  readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
+  readonly threadContexts: ReadonlyArray<ReferenceContextRecord>;
   readonly environmentContexts: ReadonlyArray<EnvironmentContextRecord>;
   readonly replyTo?: ResponseContextRecord | null;
 }
@@ -110,6 +110,7 @@ const isOwnedByEditDraft = (
 ) => {
   switch (asKnownContextRecord(record)?.kind) {
     case "thread":
+    case "artifact":
     case "environment":
     case "terminal":
     case "review-comment":
