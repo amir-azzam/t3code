@@ -1,10 +1,11 @@
+import { ArtifactKindIcon } from "~/components/artifacts/ArtifactKindIcon";
 import { useAtomValue } from "@effect/atom-react";
 import { artifactKindLabel, shouldAutoOpenArtifact } from "@t3tools/client-runtime/state/artifacts";
 import type { ArtifactHead } from "@t3tools/contracts/artifact";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT } from "gt-react";
-import { EyeIcon, LayersIcon } from "lucide-react";
+import { LayersIcon } from "lucide-react";
 import { useEffect, useRef } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -19,6 +20,9 @@ import { useAtomCommand } from "~/state/use-atom-command";
  */
 export function ThreadArtifactsMenu(props: { readonly threadRef: ScopedThreadRef }) {
   const gt = useGT();
+  const canUnhide = useAtomValue(
+    artifactEnvironment.setVisibility.permissionAtom(props.threadRef.environmentId),
+  );
   const setArtifactVisibility = useAtomCommand(artifactEnvironment.setVisibility, {
     reportFailure: false,
   });
@@ -41,7 +45,7 @@ export function ThreadArtifactsMenu(props: { readonly threadRef: ScopedThreadRef
     previousHeadsRef.current = listResult.value.artifacts;
     if (prev === null) return;
     for (const nextHead of listResult.value.artifacts) {
-      if (shouldAutoOpenArtifact({ previousHeads: prev, nextHead, selection: undefined })) {
+      if (shouldAutoOpenArtifact({ previousHeads: prev, nextHead })) {
         useRightPanelStore.getState().openArtifactProactive(props.threadRef, {
           artifactId: nextHead.id,
           title: nextHead.latest.title,
@@ -76,6 +80,7 @@ export function ThreadArtifactsMenu(props: { readonly threadRef: ScopedThreadRef
               })
             }
           >
+            <ArtifactKindIcon kind={head.latest.kind} />
             <span className="truncate">{head.latest.title}</span>
             <span className="ml-auto pl-3 text-xs text-muted-foreground">
               {`${artifactKindLabel(head.latest.kind)} · v${head.latest.version}`}
@@ -84,6 +89,7 @@ export function ThreadArtifactsMenu(props: { readonly threadRef: ScopedThreadRef
         ))}
         {hiddenHeads.map((head) => (
           <MenuItem
+            disabled={!canUnhide}
             key={`hidden:${head.id}`}
             onClick={() => {
               void setArtifactVisibility({
@@ -103,7 +109,7 @@ export function ThreadArtifactsMenu(props: { readonly threadRef: ScopedThreadRef
               });
             }}
           >
-            <EyeIcon className="mr-1.5 size-3.5 text-muted-foreground" />
+            <ArtifactKindIcon kind={head.latest.kind} />
             <span className="truncate text-muted-foreground">{gt`Unhide ${head.latest.title}`}</span>
           </MenuItem>
         ))}

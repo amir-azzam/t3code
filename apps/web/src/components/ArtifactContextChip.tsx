@@ -1,8 +1,8 @@
+import { ArtifactKindIcon } from "~/components/artifacts/ArtifactKindIcon";
 import { artifactKindLabel } from "@t3tools/client-runtime/state/artifacts";
 import type { ArtifactContextRecord } from "@t3tools/contracts/composerContext";
 import { Link } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { LayersIcon } from "lucide-react";
 
 import { useRightPanelStore } from "~/rightPanelStore";
 import { textDirection } from "~/textDirection";
@@ -22,7 +22,7 @@ export function ArtifactContextChip(props: {
       render={
         <ContextChip
           kind="artifact"
-          aria-label={gt`Artifact, ${{ title }}`}
+          aria-label={gt`Artifact, ${{ title }}, v${{ version: artifactVersion }}`}
           data-markdown-copy={props.copyMarkdown}
           className="no-underline"
           render={
@@ -41,8 +41,9 @@ export function ArtifactContextChip(props: {
             />
           }
         >
-          <LayersIcon />
+          <ArtifactKindIcon kind={artifactKind} />
           <ContextChipLabel dir={textDirection(title)}>{title}</ContextChipLabel>
+          <span className="shrink-0 text-muted-foreground tabular-nums">{`v${artifactVersion}`}</span>
         </ContextChip>
       }
       label={`${artifactKindLabel(artifactKind)} · v${artifactVersion}`}

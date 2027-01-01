@@ -1,3 +1,4 @@
+import { ArtifactKindIcon } from "~/components/artifacts/ArtifactKindIcon";
 import type { artifactContextRecord } from "@t3tools/shared/composerContextReferences";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import type { ComposerPathSearchTarget } from "@t3tools/client-runtime/state/threads";
@@ -14,7 +15,6 @@ import type { ServerProviderSkill, ServerProviderSlashCommand } from "@t3tools/c
 import {
   BlocksIcon,
   FolderIcon,
-  LayersIcon,
   MessagesSquareIcon,
   PackageIcon,
   SettingsIcon,
@@ -467,9 +467,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
       {props.item.type === "thread" ? (
         <MessagesSquareIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
       ) : null}
-      {props.item.type === "artifact" ? (
-        <LayersIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
-      ) : null}
+      {props.item.type === "artifact" ? <ArtifactKindIcon kind={props.item.artifact.kind} /> : null}
       {props.item.type === "environment" ? (
         <EnvironmentMachineIcon
           kind={props.item.machine}

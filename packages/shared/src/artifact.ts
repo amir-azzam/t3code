@@ -206,3 +206,127 @@ export function readArtifactImportAppLink(value: string): string | null {
   const shareUrl = url.searchParams.get("url");
   return shareUrl !== null && parseArtifactShareUrl(shareUrl) !== null ? shareUrl : null;
 }
+
+export const ARTIFACT_RUNTIME_ERROR_MESSAGE_TYPE = "t3:artifact-runtime-error";
+
+export interface ArtifactRuntimeError {
+  readonly message: string;
+  readonly stack: string;
+}
+
+const MAX_MESSAGE_LENGTH = 500;
+const MAX_STACK_LENGTH = 1500;
+
+function cleanDiagnostic(text: string, limit: number) {
+  return text
+    .slice(0, limit)
+    .replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, (char) =>
+      char === "\n" || char === "\t" ? char : " ",
+    )
+    .trim();
+}
+
+export function parseArtifactRuntimeErrorMessage(data: unknown): ArtifactRuntimeError | null {
+  if (
+    typeof data !== "object" ||
+    data === null ||
+    Array.isArray(data) ||
+    !("type" in data) ||
+    data.type !== ARTIFACT_RUNTIME_ERROR_MESSAGE_TYPE ||
+    !("message" in data) ||
+    typeof data.message !== "string" ||
+    !("stack" in data) ||
+    typeof data.stack !== "string" ||
+    Object.keys(data).length !== 3
+  )
+    return null;
+  const message = cleanDiagnostic(data.message, MAX_MESSAGE_LENGTH);
+  return message ? { message, stack: cleanDiagnostic(data.stack, MAX_STACK_LENGTH) } : null;
+}
+
+export function injectArtifactRuntimeErrorReporter(html: string): string {
+  const reporter = `<script>(function () {
+    function report(error, root) {
+      var message = String(error && error.message || error || "Unknown error");
+      var stack = error && typeof error.stack === "string" ? error.stack : "";
+      window.parent.postMessage({ type: "${ARTIFACT_RUNTIME_ERROR_MESSAGE_TYPE}", message: message.slice(0, ${MAX_MESSAGE_LENGTH}), stack: stack.slice(0, ${MAX_STACK_LENGTH}) }, "*");
+      if (root) {
+        var pre = document.createElement("pre");
+        pre.style.cssText = "padding:16px;white-space:pre-wrap;overflow-wrap:anywhere;font-family:var(--font-mono)";
+        pre.textContent = stack || message;
+        root.replaceChildren(pre);
+      }
+    }
+    window.__t3ReportArtifactError = report;
+    window.addEventListener("error", function (event) { report(event.error || event.message); });
+    window.addEventListener("unhandledrejection", function (event) { report(event.reason); });
+  })();</script>`;
+  const at = /^\uFEFF?\s*<!doctype[^>]*>/i.exec(html)?.[0].length ?? 0;
+  return html.slice(0, at) + reporter + html.slice(at);
+}
+
+export const ARTIFACT_VIEWPORT_PRESETS = { full: null, tablet: 768, mobile: 390 } as const;
+export type ArtifactViewport = keyof typeof ARTIFACT_VIEWPORT_PRESETS;
+
+export function computeArtifactViewportFrame(
+  preset: ArtifactViewport,
+  availableWidth: number,
+  availableHeight: number,
+) {
+  const width = ARTIFACT_VIEWPORT_PRESETS[preset] ?? availableWidth;
+  const scale = availableWidth > 0 ? Math.min(1, availableWidth / width) : 1;
+  return { width, height: availableHeight / scale, scale };
+}
+
+export interface UnifiedDiffLine {
+  readonly position: number;
+  readonly kind: "hunk" | "addition" | "deletion" | "context" | "marker";
+  readonly text: string;
+  readonly oldLine: number | null;
+  readonly newLine: number | null;
+}
+
+export function parseUnifiedDiffLines(patch: string): UnifiedDiffLine[] {
+  const lines: UnifiedDiffLine[] = [];
+  let oldLine = 0,
+    newLine = 0,
+    oldEnd = 0,
+    newEnd = 0;
+  for (const text of patch.split(/\r?\n/)) {
+    const hunk = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(text);
+    if (hunk) {
+      oldLine = Number(hunk[1]);
+      newLine = Number(hunk[3]);
+      oldEnd = oldLine + Number(hunk[2] ?? 1);
+      newEnd = newLine + Number(hunk[4] ?? 1);
+      lines.push({ position: lines.length, kind: "hunk", text, oldLine: null, newLine: null });
+    } else if (text.startsWith("\\ ") && lines.length > 0) {
+      lines.push({ position: lines.length, kind: "marker", text, oldLine: null, newLine: null });
+    } else if (text.startsWith("+") && newLine < newEnd) {
+      lines.push({
+        position: lines.length,
+        kind: "addition",
+        text,
+        oldLine: null,
+        newLine: newLine++,
+      });
+    } else if (text.startsWith("-") && oldLine < oldEnd) {
+      lines.push({
+        position: lines.length,
+        kind: "deletion",
+        text,
+        oldLine: oldLine++,
+        newLine: null,
+      });
+    } else if (text.startsWith(" ") && oldLine < oldEnd && newLine < newEnd) {
+      lines.push({
+        position: lines.length,
+        kind: "context",
+        text,
+        oldLine: oldLine++,
+        newLine: newLine++,
+      });
+    }
+  }
+  return lines;
+}

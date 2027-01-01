@@ -1,6 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  artifactKindLabel,
   fetchSharedArtifactPayload,
   parseArtifactShareUrl,
   parsePublicArtifactFile,
@@ -19,7 +18,7 @@ import type { PublicArtifactSource } from "@t3tools/contracts/artifactShare";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useRightPanelStore } from "../../rightPanelStore";
 import { artifactEnvironment } from "../../state/artifacts";
@@ -38,7 +37,16 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Input } from "../ui/input";
-import { toastManager } from "../ui/toast";
+import { ArtifactKindIcon } from "./ArtifactKindIcon";
+import { Label } from "../ui/label";
+import {
+  Select,
+  SelectGroup,
+  SelectGroupLabel,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+} from "../ui/select";
 import {
   artifactImportDialogAtom,
   closeArtifactImportDialog,
@@ -75,24 +83,47 @@ function ImportArtifactDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const loadFromUrl = async () => {
-    if (parseArtifactShareUrl(url) === null) {
+  const [version, setVersion] = useState<number | null>(null);
+  const [loading, setLoading] = useState(false);
+  const pending = useRef<AbortController | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancel any outstanding public link request when the dialog closes
+  useEffect(() => () => pending.current?.abort(), []);
+  const reset = () => {
+    pending.current?.abort();
+    setLoading(false);
+    setError(null);
+    setSource(null);
+    setVersion(null);
+  };
+  const load = async (file?: File) => {
+    reset();
+    if (!file && !parseArtifactShareUrl(url)) {
       setError(gt`Paste a shared artifact link.`);
       return;
     }
-    setBusy(true);
-    setError(null);
-    const next = await fetchSharedArtifactPayload(url).then(toPublicArtifactSource, () => null);
-    setBusy(false);
-    setSource(next);
-    if (next === null) setError(gt`This shared artifact is not available.`);
-  };
-
-  const loadFromFile = async (file: File | undefined) => {
-    if (!file) return;
-    const next = parsePublicArtifactFile(await file.text());
-    setSource(next);
-    setError(next === null ? gt`This file is not an exported artifact.` : null);
+    const controller = new AbortController();
+    pending.current = controller;
+    setLoading(true);
+    try {
+      if (file) {
+        const next = parsePublicArtifactFile(await file.text());
+        if (!controller.signal.aborted) {
+          setSource(next);
+          if (!next) setError(gt`This file is not an exported artifact.`);
+        }
+      } else {
+        const artifact = await fetchSharedArtifactPayload(url, controller.signal);
+        if (!controller.signal.aborted) {
+          setSource(toPublicArtifactSource(artifact));
+          setVersion(artifact.version);
+        }
+      }
+    } catch {
+      if (!controller.signal.aborted)
+        setError(file ? gt`This file is not an exported artifact.` : gt`This link is unavailable`);
+    }
+    if (!controller.signal.aborted) setLoading(false);
   };
 
   return (
@@ -102,51 +133,78 @@ function ImportArtifactDialog({
         if (!open && !busy) closeArtifactImportDialog();
       }}
     >
-      <DialogPopup className="max-w-lg">
+      <DialogPopup className="max-w-[440px]">
         <DialogHeader>
           <DialogTitle>
-            <T>Import shared artifact</T>
+            <T>Import artifact</T>
           </DialogTitle>
           <DialogDescription>
-            <T>Paste a share link or choose an exported file. It becomes a new artifact here.</T>
+            <T>Creates an independent copy in this thread.</T>
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
           <div className="flex flex-col gap-3">
-            <form
-              className="flex items-center gap-2"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void loadFromUrl();
-              }}
-            >
-              <Input
-                aria-label={gt`Share link`}
-                placeholder={gt`Share link`}
-                value={url}
-                onChange={(event) => {
-                  setUrl(event.target.value);
-                  setSource(null);
-                }}
-              />
-              <Button type="submit" size="sm" variant="outline" disabled={busy || url === ""}>
-                <T>Preview</T>
-              </Button>
-            </form>
-            <Input
-              type="file"
-              accept=".json,application/json"
-              aria-label={gt`Artifact file`}
-              onChange={(event) => void loadFromFile(event.target.files?.[0])}
-            />
             {source ? (
-              <div className="flex items-center gap-2 rounded-lg border p-3">
-                <span className="rounded bg-muted px-1.5 py-0.5 text-2xs font-medium text-muted-foreground">
-                  {artifactKindLabel(source.kind)}
-                </span>
-                <span className="truncate text-sm font-medium">{source.title}</span>
+              <div className="flex items-center gap-2 rounded-lg border px-3 py-2">
+                <ArtifactKindIcon kind={source.kind} />
+                <span className="min-w-0 flex-1 truncate text-sm font-medium">{source.title}</span>
+                {version !== null && (
+                  <span className="text-xs text-muted-foreground tabular-nums">{`v${version}`}</span>
+                )}
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  disabled={busy}
+                  onClick={reset}
+                >{gt`Change`}</Button>
               </div>
-            ) : null}
+            ) : (
+              <>
+                <form
+                  className="flex items-center gap-2"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void load();
+                  }}
+                >
+                  <Input
+                    dir="ltr"
+                    aria-label={gt`Share link`}
+                    placeholder={gt`Share link`}
+                    value={url}
+                    onChange={(event) => {
+                      reset();
+                      setUrl(event.target.value);
+                    }}
+                  />
+                  <Button
+                    type="submit"
+                    size="sm"
+                    variant="outline"
+                    disabled={loading || !url.trim()}
+                  >{gt`Load`}</Button>
+                </form>
+                <input
+                  ref={fileInput}
+                  hidden
+                  type="file"
+                  accept=".json,application/json"
+                  aria-label={gt`Artifact file`}
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = "";
+                    if (file) void load(file);
+                  }}
+                />
+                <div>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => fileInput.current?.click()}
+                  >{gt`Choose a file`}</Button>
+                </div>
+              </>
+            )}
             <ThreadPicker
               value={threadRef === null ? "" : scopedThreadKey(threadRef)}
               disabled={busy}
@@ -191,6 +249,10 @@ function ThreadPicker({
   const gt = useGT();
   const threads = useVisibleThreadShells();
   const { environments } = useEnvironments();
+  const selected = parseScopedThreadKey(value);
+  const title = threads.find(
+    (thread) => thread.environmentId === selected?.environmentId && thread.id === selected.threadId,
+  )?.title;
   const groups = environments
     .map((environment) => ({
       environment,
@@ -207,29 +269,35 @@ function ThreadPicker({
     );
   }
   return (
-    <select
-      aria-label={gt`Thread to import into`}
-      value={value}
-      disabled={disabled}
-      onChange={(event) => onChange(event.target.value)}
-      className="w-full rounded-md border bg-background px-2 py-1.5 text-sm"
-    >
-      <option value="" disabled>
-        {gt`Choose a thread`}
-      </option>
-      {groups.map((group) => (
-        <optgroup key={group.environment.environmentId} label={group.environment.label}>
-          {group.threads.map((thread) => {
-            const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
-            return (
-              <option key={key} value={key}>
-                {thread.title}
-              </option>
-            );
-          })}
-        </optgroup>
-      ))}
-    </select>
+    <div className="flex flex-col gap-2">
+      <Label htmlFor="artifact-import-thread">{gt`Thread to import into`}</Label>
+      <Select<string>
+        value={value || null}
+        disabled={disabled}
+        onValueChange={(key) => {
+          if (key) onChange(key);
+        }}
+      >
+        <SelectTrigger id="artifact-import-thread" size="sm">
+          <span className="truncate">{title ?? gt`Choose a thread`}</span>
+        </SelectTrigger>
+        <SelectPopup alignItemWithTrigger={false}>
+          {groups.map((group) => (
+            <SelectGroup key={group.environment.environmentId}>
+              <SelectGroupLabel>{group.environment.label}</SelectGroupLabel>
+              {group.threads.map((thread) => {
+                const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+                return (
+                  <SelectItem key={key} value={key}>
+                    <span className="block truncate">{thread.title}</span>
+                  </SelectItem>
+                );
+              })}
+            </SelectGroup>
+          ))}
+        </SelectPopup>
+      </Select>
+    </div>
   );
 }
 
@@ -277,7 +345,6 @@ function ImportButton({
           params: buildThreadRouteParams(threadRef),
         });
       }
-      toastManager.add({ title: gt`Artifact imported` });
       closeArtifactImportDialog();
     } else if (!isAtomCommandInterrupted(result)) {
       const failure = squashAtomCommandFailure(result);

@@ -28,6 +28,26 @@ const makeTestLayer = Effect.gen(function* () {
 });
 
 describe("ArtifactService", () => {
+  it.effect("counts increment and decrement statements inside diff hunks", () =>
+    Effect.gen(function* () {
+      const layer = yield* makeTestLayer;
+      yield* Effect.gen(function* () {
+        const service = yield* ArtifactService.ArtifactService;
+        const threadId = ThreadId.make("counter");
+        const input = { threadId, kind: "code" as const, title: "Counter", allowLocalPath: false };
+        const { head } = yield* service.publish({ ...input, content: "--n;\n" });
+        yield* service.publish({ ...input, id: head.id, baseVersion: 1, content: "++n;\n" });
+        const patch = yield* service.diff({
+          threadId,
+          artifactId: head.id,
+          fromVersion: 1,
+          toVersion: 2,
+        });
+        expect(patch).toMatchObject({ additions: 1, deletions: 1 });
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect(
     "publishes versions, applies edits, detects baseVersion conflicts, diffs, restores, and toggles visibility",
     () =>

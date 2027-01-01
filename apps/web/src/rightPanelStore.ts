@@ -1,3 +1,4 @@
+import type { ArtifactKind } from "@t3tools/contracts/artifact";
 import {
   parseScopedThreadKey,
   scopedThreadKey,
@@ -132,6 +133,7 @@ export type ArtifactSurface = {
   id: `artifact:${string}`;
   kind: "artifact";
   artifactId: string;
+  artifactKind?: ArtifactKind;
   title?: string;
   /** The version this open asked for. Not persisted: a reload shows the latest. */
   version?: number;
@@ -239,6 +241,11 @@ interface RightPanelStoreState {
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
   openThread: (ref: ScopedThreadRef, threadId: ThreadId) => void;
   openLinkedThread: (ref: ScopedThreadRef, target: LinkedThreadTarget) => void;
+  setArtifactMetadata: (
+    ref: ScopedThreadRef,
+    artifactId: string,
+    meta: { kind: ArtifactKind; title: string },
+  ) => void;
   /** Records the title the linked environment gave, so the tab and a reopened one show it. */
   setLinkedThreadTitle: (ref: ScopedThreadRef, surfaceId: string, title: string) => void;
   openDevice: (ref: ScopedThreadRef, target: DeviceTabTarget, automatic?: boolean) => void;
@@ -1277,6 +1284,25 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             };
           }),
         ),
+      setArtifactMetadata: (ref, artifactId, meta) =>
+        set((state) => {
+          const key = scopedThreadKey(ref);
+          const id = `artifact:${artifactId}`;
+          const existing = state.byThreadKey[key]?.surfaces.find((surface) => surface.id === id);
+          if (
+            existing?.kind !== "artifact" ||
+            (existing.title === meta.title && existing.artifactKind === meta.kind)
+          )
+            return state;
+          return automaticUpdate(state, key, (current) => ({
+            ...current,
+            surfaces: current.surfaces.map((surface) =>
+              surface === existing
+                ? { ...existing, title: meta.title, artifactKind: meta.kind }
+                : surface,
+            ),
+          }));
+        }),
       setLinkedThreadTitle: (ref, surfaceId, title) =>
         set((state) => {
           const threadKey = scopedThreadKey(rightPanelHostRef(ref));

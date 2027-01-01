@@ -1,3 +1,4 @@
+import { ArtifactKindIcon } from "~/components/artifacts/ArtifactKindIcon";
 import { useAtomValue } from "@effect/atom-react";
 import { mSource, msg, T, useGT, useMessages } from "gt-react";
 import { contextMenuSourceOf } from "../contextMenuSource";
@@ -40,9 +41,9 @@ import {
   ChevronLeft,
   ChevronRight,
   FileDiff,
+  FileText,
   Files,
   Globe2,
-  Layers,
   MessagesSquare,
   Plus,
   TerminalSquare,
@@ -813,7 +814,11 @@ function SurfaceIcon({
     case "workflow-run":
       return <WorkflowIcon className="size-3 shrink-0" />;
     case "artifact":
-      return <Layers className="size-3 shrink-0" />;
+      return surface.artifactKind ? (
+        <ArtifactKindIcon kind={surface.artifactKind} className="size-3.5" />
+      ) : (
+        <FileText className="size-3.5" />
+      );
     case "device":
       return surface.target?.platform === "ios" ? (
         <AppleIcon className="size-3 shrink-0" />

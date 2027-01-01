@@ -1,10 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import { findArtifactShare } from "@t3tools/client-runtime/state/artifacts";
+import { findArtifactShare, artifactShareAddresses } from "@t3tools/client-runtime/state/artifacts";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { ArtifactShareReach, ArtifactShareUrl } from "@t3tools/contracts/artifactShare";
+import type { ArtifactShareReach } from "@t3tools/contracts/artifactShare";
 import type { ArtifactId, ArtifactShareId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { msg, T, useGT, useMessages } from "gt-react";
@@ -42,8 +42,9 @@ export function ArtifactShareButton(props: ArtifactShareProps) {
     <Popover>
       <PopoverTrigger
         render={
-          <Button size="icon-xs" variant="ghost" title={gt`Share`} aria-label={gt`Share`}>
+          <Button size="xs" variant="outline" aria-label={gt`Share`}>
             <Share2Icon className="size-3.5" />
+            <span className="hidden @[28rem]:inline">{gt`Share`}</span>
           </Button>
         }
       />
@@ -70,7 +71,7 @@ function ArtifactSharePanel({
   const getShareUrls = useAtomCommand(artifactEnvironment.getShareUrls, { reportFailure: false });
   const revokeShare = useAtomCommand(artifactEnvironment.revokeShare, { reportFailure: false });
   const { copyToClipboard, isCopied } = useCopyToClipboard();
-  const [urls, setUrls] = useState<ReadonlyArray<ArtifactShareUrl>>([]);
+  const [urls, setUrls] = useState<ReturnType<typeof artifactShareAddresses>>([]);
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -92,8 +93,9 @@ function ArtifactSharePanel({
     setBusy(false);
     shares.refresh();
     if (result._tag === "Success") {
-      setUrls(result.value.urls);
-      const best = result.value.urls[0];
+      const addresses = artifactShareAddresses(result.value.urls);
+      setUrls(addresses);
+      const best = addresses.find((entry) => entry.reach !== "local");
       if (best) copy(best.url);
     } else if (!isAtomCommandInterrupted(result)) {
       const failure = squashAtomCommandFailure(result);
@@ -137,23 +139,32 @@ function ArtifactSharePanel({
     <div className="flex flex-col gap-3">
       <p className="text-muted-foreground text-sm">
         {share
-          ? gt`Anyone with the link can read v${share.version}. The link expires ${new Date(share.expiresAt).toLocaleDateString()}.`
+          ? gt`Link to v${{ version: share.version }} expires ${{ date: new Date(share.expiresAt).toLocaleDateString() }}.`
           : canShare
-            ? gt`Anyone with the link can read v${version} for 30 days.`
+            ? gt`Share v${{ version }} for 30 days.`
             : gt`This artifact is not shared.`}
       </p>
+      {urls.length > 0 && (
+        <p className="text-xs text-muted-foreground">
+          {urls.some((entry) => entry.reach === "connect")
+            ? gt`Anyone with the link can read this version.`
+            : urls.some((entry) => entry.reach !== "local")
+              ? gt`This link requires network access to the server.`
+              : gt`This link works on this device only.`}
+        </p>
+      )}
       {urls.map((entry) => (
         <div key={entry.url} className="flex items-center gap-2">
           <span className="w-24 shrink-0 text-muted-foreground text-xs">
             {m(REACH_LABELS[entry.reach])}
           </span>
           <span className="min-w-0 flex-1 truncate text-xs" data-broadcast-field>
-            {entry.url}
+            {entry.host}
           </span>
           <Button
             size="icon-xs"
             variant="ghost"
-            aria-label={gt`Copy link`}
+            aria-label={`${gt`Copy link`} · ${entry.host}`}
             title={gt`Copy link`}
             onClick={() => copy(entry.url)}
           >
@@ -165,9 +176,9 @@ function ArtifactSharePanel({
           </Button>
         </div>
       ))}
-      {error ? (
+      {error || shares.error ? (
         <p role="alert" className="text-destructive text-xs">
-          {error}
+          {error ?? shares.error}
         </p>
       ) : null}
       <div className="flex flex-wrap justify-end gap-2">
@@ -182,11 +193,13 @@ function ArtifactSharePanel({
           </Button>
         ) : null}
         {share ? (
-          <Button size="xs" disabled={busy} onClick={() => void copyLink(share.shareId)}>
-            <T>Copy link</T>
-          </Button>
+          urls.length === 0 && (
+            <Button size="xs" disabled={busy} onClick={() => void copyLink(share.shareId)}>
+              {gt`Copy v${{ version: share.version }} link`}
+            </Button>
+          )
         ) : canShare ? (
-          <Button size="xs" disabled={busy || shares.isPending} onClick={() => void publish()}>
+          <Button size="xs" disabled={busy || !shares.data} onClick={() => void publish()}>
             <T>Create link</T>
           </Button>
         ) : null}

@@ -1,3 +1,4 @@
+import { ArtifactKindIcon } from "~/components/artifacts/ArtifactKindIcon";
 import { useAtomValue } from "@effect/atom-react";
 import { artifactKindLabel } from "@t3tools/client-runtime/state/artifacts";
 import type { ThreadArtifactsListResult } from "@t3tools/contracts/artifact";
@@ -17,7 +18,6 @@ import {
   FolderPlusIcon,
   GitBranchIcon,
   HashIcon,
-  LayersIcon,
   type LucideIcon,
   ListTreeIcon,
   UngroupIcon,
@@ -96,6 +96,9 @@ export function useCommandPaletteThreadActions(input: {
   const setArtifactVisibility = useAtomCommand(artifactEnvironment.setVisibility, {
     reportFailure: false,
   });
+  const canUnhide = useAtomValue(
+    artifactEnvironment.setVisibility.permissionAtom(input.threadRef?.environmentId ?? null),
+  );
   const artifactsResult = useAtomValue(
     input.threadRef
       ? artifactEnvironment.subscribeList({
@@ -126,33 +129,35 @@ export function useCommandPaletteThreadActions(input: {
   const artifactItems: Array<CommandPaletteActionItem> =
     input.threadRef === null
       ? []
-      : artifactHeads.map((head) => {
-          const ref = input.threadRef!;
-          return {
-            kind: "action",
-            value: `thread-artifact:${head.id}`,
-            searchTerms: ["artifact", head.id, head.latest.kind, head.latest.title],
-            title:
-              head.hiddenAt === null
-                ? gt`Open artifact: ${head.latest.title}`
-                : gt`Unhide artifact: ${head.latest.title}`,
-            description: `${artifactKindLabel(head.latest.kind)} · v${head.latest.version}`,
-            icon: <LayersIcon className={ITEM_ICON_CLASS} />,
-            run: async () => {
-              if (head.hiddenAt !== null) {
-                const unhidden = await setArtifactVisibility({
-                  environmentId: ref.environmentId,
-                  input: { threadId: ref.threadId, artifactId: head.id, hidden: false },
+      : artifactHeads
+          .filter((head) => head.hiddenAt === null || canUnhide)
+          .map((head) => {
+            const ref = input.threadRef!;
+            return {
+              kind: "action",
+              value: `thread-artifact:${head.id}`,
+              searchTerms: ["artifact", head.id, head.latest.kind, head.latest.title],
+              title:
+                head.hiddenAt === null
+                  ? gt`Open artifact: ${head.latest.title}`
+                  : gt`Unhide artifact: ${head.latest.title}`,
+              description: `${artifactKindLabel(head.latest.kind)} · v${head.latest.version}`,
+              icon: <ArtifactKindIcon kind={head.latest.kind} className={ITEM_ICON_CLASS} />,
+              run: async () => {
+                if (head.hiddenAt !== null) {
+                  const unhidden = await setArtifactVisibility({
+                    environmentId: ref.environmentId,
+                    input: { threadId: ref.threadId, artifactId: head.id, hidden: false },
+                  });
+                  if (unhidden._tag !== "Success") return;
+                }
+                useRightPanelStore.getState().openArtifact(ref, {
+                  artifactId: head.id,
+                  title: head.latest.title,
                 });
-                if (unhidden._tag !== "Success") return;
-              }
-              useRightPanelStore.getState().openArtifact(ref, {
-                artifactId: head.id,
-                title: head.latest.title,
-              });
-            },
-          };
-        });
+              },
+            };
+          });
 
   if (!menu) return [...artifactItems, ...importItems];
 

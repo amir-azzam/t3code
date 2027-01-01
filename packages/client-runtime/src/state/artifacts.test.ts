@@ -1,3 +1,9 @@
+import {
+  ARTIFACT_RUNTIME_ERROR_MESSAGE_TYPE,
+  parseArtifactRuntimeErrorMessage,
+  parseUnifiedDiffLines,
+  computeArtifactViewportFrame,
+} from "@t3tools/shared/artifact";
 import { describe, expect, it } from "@effect/vitest";
 import {
   ARTIFACT_MAX_SOURCE_BYTES,
@@ -21,13 +27,15 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import {
+  artifactShareAddresses,
+  reachableArtifactShareUrls,
   assembleArtifactDocument,
   createArtifactEnvironmentAtoms,
-  dismissArtifactProactiveOpen,
+  buildArtifactErrorFixDraft,
   jumpToLatestArtifactVersion,
   previousArtifactVersion,
-  readArtifactPublishToolOutput,
-  reopenArtifact,
+  resolveSelectedArtifactVersion,
+  resolveArtifactComparisonRange,
   resolveArtifactView,
   selectArtifactVersion,
   shouldAutoOpenArtifact,
@@ -75,29 +83,28 @@ describe("client-runtime/state/artifacts", () => {
     expect(resolveArtifactView(makeHead("dash", 3), jumped).selectedVersion).toBe(3);
   });
 
-  it("respects dismissal memory for proactive auto-open", () => {
+  it("only opens new visible artifacts", () => {
     const v1 = makeHead("dash", 1);
-    expect(shouldAutoOpenArtifact({ previousHeads: [], nextHead: v1, selection: undefined })).toBe(
-      true,
-    );
-    const dismissed = dismissArtifactProactiveOpen(undefined);
-    expect(shouldAutoOpenArtifact({ previousHeads: [], nextHead: v1, selection: dismissed })).toBe(
+    expect(shouldAutoOpenArtifact({ previousHeads: [], nextHead: v1 })).toBe(true);
+    expect(shouldAutoOpenArtifact({ previousHeads: [v1], nextHead: makeHead("dash", 2) })).toBe(
       false,
     );
     expect(
-      shouldAutoOpenArtifact({
-        previousHeads: [],
-        nextHead: v1,
-        selection: reopenArtifact(dismissed),
-      }),
-    ).toBe(true);
-    expect(
-      shouldAutoOpenArtifact({
-        previousHeads: [v1],
-        nextHead: makeHead("dash", 2),
-        selection: undefined,
-      }),
+      shouldAutoOpenArtifact({ previousHeads: [], nextHead: makeHead("dash", 1, "hidden") }),
     ).toBe(false);
+  });
+
+  it("keeps loopback addresses local even if the server labels them as public", () => {
+    const local = {
+      reach: "connect" as const,
+      url: "http://127.0.0.2:3000/shared-artifact#secret",
+    };
+    const lan = { reach: "lan" as const, url: "http://192.168.1.2:3000/shared-artifact#secret" };
+    expect(artifactShareAddresses([local])[0]).toMatchObject({
+      host: "127.0.0.2:3000",
+      reach: "local",
+    });
+    expect(reachableArtifactShareUrls([local, lan]).map((entry) => entry.url)).toEqual([lan.url]);
   });
 
   it("finds previous version for diffing", () => {
@@ -145,20 +152,103 @@ describe("client-runtime/state/artifacts", () => {
     expect(fetches).toBe(1);
   });
 
-  it("parses artifact_publish tool outputs safely", () => {
-    const parsed = readArtifactPublishToolOutput({
-      artifact: {
-        id: "sales-dash",
-        version: 2,
-        kind: "react",
-        title: "Sales Dashboard",
-        status: "updated",
-        sizeBytes: 2400,
-      },
+  it("uses pinned metadata even when kind and language changed", () => {
+    const head = makeHead("dash", 3);
+    const old = {
+      ...makeHead("dash", 1).latest,
+      kind: "code" as const,
+      language: "py",
+      title: "Script",
+      note: "First",
+    };
+    expect(resolveSelectedArtifactVersion(head, [old], 1)).toEqual(old);
+    expect(resolveSelectedArtifactVersion(head, [], 1)).toBeNull();
+    expect(resolveSelectedArtifactVersion(head, [], 3)).toEqual(head.latest);
+  });
+
+  it("compares any two versions and drops stale or identical endpoints", () => {
+    const versions = [4, 2, 1].map((v) => makeHead("dash", v).latest);
+    expect(resolveArtifactComparisonRange(versions, 4, 1, 4)).toEqual({
+      fromVersion: 1,
+      toVersion: 4,
     });
-    expect(parsed?.id).toBe("sales-dash");
-    expect(parsed?.version).toBe(2);
-    expect(readArtifactPublishToolOutput({ other: true })).toBeNull();
+    expect(resolveArtifactComparisonRange(versions, 4, 4, 1)).toEqual({
+      fromVersion: 4,
+      toVersion: 1,
+    });
+    expect(resolveArtifactComparisonRange(versions, 4, 3, 9)).toEqual({
+      fromVersion: 2,
+      toVersion: 4,
+    });
+    expect(resolveArtifactComparisonRange(versions, 2, 2, null)).toEqual({
+      fromVersion: 1,
+      toVersion: 2,
+    });
+    expect(resolveArtifactComparisonRange(versions, 1, null, null)).toBeNull();
+  });
+
+  it("bounds untrusted preview diagnostics and prepares a versioned draft", () => {
+    const data = {
+      type: ARTIFACT_RUNTIME_ERROR_MESSAGE_TYPE,
+      message: "m".repeat(501),
+      stack: "s".repeat(1501),
+    };
+    for (const malformed of [
+      null,
+      [],
+      {},
+      { ...data, type: "other" },
+      { ...data, message: " \0 " },
+      { ...data, stack: 1 },
+      { ...data, extra: true },
+    ]) {
+      expect(parseArtifactRuntimeErrorMessage(malformed)).toBeNull();
+    }
+    const error = parseArtifactRuntimeErrorMessage(data)!;
+    expect(error.message).toHaveLength(500);
+    expect(error.stack).toHaveLength(1500);
+    const draft = buildArtifactErrorFixDraft({
+      environmentId: EnvironmentId.make("local"),
+      threadId: ThreadId.make("t"),
+      artifactId: ArtifactId.make("dash"),
+      version: 2,
+      kind: "react",
+      title: "Dashboard",
+      error,
+    });
+    expect(draft.context).toMatchObject({
+      artifactVersion: 2,
+      artifactId: "dash",
+      environmentId: "local",
+      threadId: "t",
+      artifactKind: "react",
+    });
+    expect(draft.text).toContain(error.message);
+    expect(draft.text).toContain(error.stack);
+  });
+
+  it("tracks both sides across hunks without treating code as file headers", () => {
+    expect(
+      parseUnifiedDiffLines("--- a\n+++ b\n@@ -1 +2 @@\n---n;\n+++n;\n@@ -8 +9 @@\n x\n").map(
+        (line) => [line.kind, line.oldLine, line.newLine],
+      ),
+    ).toEqual([
+      ["hunk", null, null],
+      ["deletion", 1, null],
+      ["addition", null, 2],
+      ["hunk", null, null],
+      ["context", 8, 9],
+    ]);
+    expect(computeArtifactViewportFrame("tablet", 384, 500)).toEqual({
+      width: 768,
+      height: 1000,
+      scale: 0.5,
+    });
+    expect(computeArtifactViewportFrame("mobile", 800, 500)).toEqual({
+      width: 390,
+      height: 500,
+      scale: 1,
+    });
   });
 });
 

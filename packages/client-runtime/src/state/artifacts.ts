@@ -26,10 +26,15 @@ import {
 import type { ArtifactId, EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
+  ARTIFACT_RUNTIME_ERROR_MESSAGE_TYPE,
+  type ArtifactRuntimeError,
+  parseArtifactRuntimeErrorMessage,
   artifactDownloadFileName,
   assembleArtifactHtml,
   parseArtifactShareUrl,
 } from "@t3tools/shared/artifact";
+import { isMachineLocalUrlHost } from "@t3tools/shared/hostClassification";
+import { artifactContextRecord } from "@t3tools/shared/composerContextReferences";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -136,14 +141,12 @@ export interface ArtifactViewSelection {
   readonly mode: "latest" | "pinned";
   readonly pinnedVersion: number | null;
   readonly activeTab: ArtifactPanelTab;
-  readonly dismissed: boolean;
 }
 
 const DEFAULT_ARTIFACT_VIEW_SELECTION: ArtifactViewSelection = {
   mode: "latest",
   pinnedVersion: null,
   activeTab: "preview",
-  dismissed: false,
 };
 
 export interface ResolvedArtifactView {
@@ -153,7 +156,6 @@ export interface ResolvedArtifactView {
   readonly isPinnedToOlder: boolean;
   readonly newerVersionAvailable: number | null;
   readonly activeTab: ArtifactPanelTab;
-  readonly dismissed: boolean;
 }
 
 /** Resolves which version an artifact viewer should display given live heads and local selection. */
@@ -175,7 +177,6 @@ export function resolveArtifactView(
     isPinnedToOlder: isPinned,
     newerVersionAvailable: isPinned ? latestVersion : null,
     activeTab: current.activeTab,
-    dismissed: current.dismissed,
   };
 }
 
@@ -215,28 +216,12 @@ export function setArtifactPanelTab(
   return { ...base, activeTab };
 }
 
-export function dismissArtifactProactiveOpen(
-  selection: ArtifactViewSelection | undefined,
-): ArtifactViewSelection {
-  const base = selection ?? DEFAULT_ARTIFACT_VIEW_SELECTION;
-  return { ...base, dismissed: true };
-}
-
-export function reopenArtifact(
-  selection: ArtifactViewSelection | undefined,
-): ArtifactViewSelection {
-  const base = selection ?? DEFAULT_ARTIFACT_VIEW_SELECTION;
-  return { ...base, dismissed: false };
-}
-
 /** True when a newly published artifact should open proactively on Web/Desktop. */
 export function shouldAutoOpenArtifact(input: {
   readonly previousHeads: ReadonlyArray<ArtifactHead>;
   readonly nextHead: ArtifactHead;
-  readonly selection: ArtifactViewSelection | undefined;
 }): boolean {
   if (input.nextHead.hiddenAt !== null) return false;
-  if (input.selection?.dismissed) return false;
   return !input.previousHeads.some((head) => head.id === input.nextHead.id);
 }
 
@@ -245,9 +230,11 @@ export function previousArtifactVersion(
   versions: ReadonlyArray<ArtifactVersion>,
   selectedVersion: number,
 ): number | null {
-  const sorted = [...versions].sort((a, b) => b.version - a.version);
-  const previous = sorted.find((entry) => entry.version < selectedVersion);
-  return previous?.version ?? null;
+  let previous: number | null = null;
+  for (const { version } of versions) {
+    if (version < selectedVersion && (previous === null || version > previous)) previous = version;
+  }
+  return previous;
 }
 
 const ARTIFACT_KIND_BADGES: Readonly<Record<ArtifactKind, string>> = {
@@ -305,46 +292,89 @@ export async function assembleArtifactDocument(input: {
   return assembleArtifactHtml(input.document.shellHtml, codeMap);
 }
 
-/** Extracts an artifact publish reference from a completed `artifact_publish` dynamic tool output. */
-export interface ArtifactPublishToolSummary {
-  readonly id: ArtifactId;
-  readonly version: number;
-  readonly kind: ArtifactKind;
-  readonly title: string;
-  readonly status: "created" | "updated";
-  readonly sizeBytes: number;
+export type ArtifactDocumentState =
+  | { readonly status: "loading" }
+  | { readonly status: "ready"; readonly html: string }
+  | { readonly status: "error"; readonly error: string };
+
+export async function loadAssembledArtifactDocument(
+  document: Pick<ThreadArtifactDocumentResult, "shellHtml" | "vendorAssets">,
+  httpBaseUrl?: string | null,
+): Promise<ArtifactDocumentState> {
+  try {
+    const html = await assembleArtifactDocument({
+      document,
+      resolveUrl: (url) => (httpBaseUrl ? new URL(url, httpBaseUrl).href : url),
+      fetcher: {
+        fetchText: async (url) => {
+          // oxlint-disable-next-line effecttsgo/global-fetch -- public runtime chunks are fetched by the host, outside the sandbox
+          const response = await fetch(url);
+          if (!response.ok) throw new Error(`Failed to load artifact runtime (${response.status})`);
+          return response.text();
+        },
+      },
+    });
+    return { status: "ready", html };
+  } catch (error) {
+    return { status: "error", error: error instanceof Error ? error.message : String(error) };
+  }
 }
 
-export function readArtifactPublishToolOutput(output: unknown): ArtifactPublishToolSummary | null {
-  if (typeof output !== "object" || output === null) return null;
-  const candidate = (output as Record<string, unknown>).artifact;
-  if (typeof candidate !== "object" || candidate === null) return null;
-  const { id, version, kind, title, status, sizeBytes } = candidate as Record<string, unknown>;
-  if (
-    typeof id !== "string" ||
-    id.length === 0 ||
-    typeof version !== "number" ||
-    !Number.isInteger(version) ||
-    version < 1 ||
-    typeof title !== "string" ||
-    (kind !== "react" &&
-      kind !== "html" &&
-      kind !== "svg" &&
-      kind !== "mermaid" &&
-      kind !== "markdown" &&
-      kind !== "code") ||
-    (status !== "created" && status !== "updated") ||
-    typeof sizeBytes !== "number"
-  ) {
+export function resolveSelectedArtifactVersion(
+  head: ArtifactHead,
+  versions: readonly ArtifactVersion[],
+  selectedVersion: number,
+): ArtifactVersion | null {
+  return selectedVersion === head.latest.version
+    ? head.latest
+    : (versions.find((v) => v.version === selectedVersion) ?? null);
+}
+
+// A top-level WebView is its own parent. Forward the reporter's first message
+// before any artifact script runs, including errors raised during initial load.
+export function artifactWebViewHtml(html: string): string {
+  const bridge = `<script>window.addEventListener("message", function (event) {
+    if (event.source === window && event.data && event.data.type === "${ARTIFACT_RUNTIME_ERROR_MESSAGE_TYPE}") {
+      window.ReactNativeWebView.postMessage(JSON.stringify(event.data));
+    }
+  });</script>`;
+  return html.replace(/<script\b/i, (tag) => bridge + tag);
+}
+
+export function parseArtifactWebViewError(data: string): ArtifactRuntimeError | null {
+  try {
+    return parseArtifactRuntimeErrorMessage(JSON.parse(data));
+  } catch {
     return null;
   }
+}
+
+export function resolveArtifactComparisonRange(
+  versions: readonly ArtifactVersion[],
+  selectedVersion: number,
+  explicitFrom: number | null,
+  explicitTo: number | null,
+) {
+  const has = (version: number | null): version is number =>
+    versions.some((entry) => entry.version === version);
+  const toVersion = has(explicitTo) ? explicitTo : selectedVersion;
+  if (!has(toVersion)) return null;
+  const fromVersion =
+    has(explicitFrom) && explicitFrom !== toVersion
+      ? explicitFrom
+      : previousArtifactVersion(versions, toVersion);
+  return fromVersion === null ? null : { fromVersion, toVersion };
+}
+
+export function buildArtifactErrorFixDraft(
+  input: Parameters<typeof artifactContextRecord>[0] & { readonly error: ArtifactRuntimeError },
+) {
+  const { message, stack } = input.error;
   return {
-    id: id as ArtifactId,
-    version,
-    kind,
-    title,
-    status,
-    sizeBytes,
+    text: [`Fix this runtime error in artifact v${input.version}:`, message, stack]
+      .filter(Boolean)
+      .join("\n"),
+    context: artifactContextRecord(input),
   };
 }
 
@@ -407,11 +437,26 @@ export function findArtifactShare(
   );
 }
 
+export function artifactShareAddresses(urls: readonly ArtifactShareUrl[]) {
+  return urls.flatMap((entry) => {
+    const link = parseArtifactShareUrl(entry.url);
+    if (!link) return [];
+    const { host, hostname } = new URL(link.origin);
+    return [
+      {
+        url: entry.url,
+        host,
+        reach: isMachineLocalUrlHost(hostname) ? ("local" as const) : entry.reach,
+      },
+    ];
+  });
+}
+
 /** The links another device can open. A loopback link only works on the server's own computer. */
 export function reachableArtifactShareUrls(
   urls: ReadonlyArray<ArtifactShareUrl>,
 ): ReadonlyArray<ArtifactShareUrl> {
-  return urls.filter((entry) => entry.reach !== "local");
+  return artifactShareAddresses(urls).filter((entry) => entry.reach !== "local");
 }
 
 /** An artifact with a public link that still works, on one of several environments. */

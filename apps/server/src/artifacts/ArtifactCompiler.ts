@@ -10,6 +10,7 @@ import {
   escapeInlineScript,
   hasMetaRefreshTag,
   injectArtifactDocumentCsp,
+  injectArtifactRuntimeErrorReporter,
 } from "@t3tools/shared/artifact";
 import { injectHtmlRenderBootstrap } from "@t3tools/shared/htmlRender";
 import * as Effect from "effect/Effect";
@@ -23,7 +24,7 @@ const ARTIFACT_ALLOWED_REACT_IMPORTS = new Set<string>([
   "d3",
 ]);
 
-const ALLOWED_IMPORTS_LABEL = "react, react-dom, react-dom/client, lucide-react, recharts, d3";
+const ALLOWED_IMPORTS_LABEL = [...ARTIFACT_ALLOWED_REACT_IMPORTS].join(", ");
 
 export interface CompiledArtifactOutput {
   readonly shellHtml?: string;
@@ -141,6 +142,12 @@ function hasExternalResourceTag(html: string): string | null {
   return null;
 }
 
+function prepareArtifactShell(html: string) {
+  return injectArtifactDocumentCsp(
+    injectArtifactRuntimeErrorReporter(injectHtmlRenderBootstrap(html)),
+  );
+}
+
 function buildReactShellHtml(input: {
   readonly tailwindCss: string;
   readonly transpiledJs: string;
@@ -171,27 +178,17 @@ ${vendorSlots}
   try {
     ${escapeInlineScript(input.transpiledJs)}
   } catch (err) {
-    document.getElementById("root").innerHTML = '<pre style="color:#f87171;padding:16px;white-space:pre-wrap;font-family:var(--font-mono)">' + String(err && err.stack ? err.stack : err) + '</pre>';
+    window.__t3ReportArtifactError(err, document.getElementById("root"));
     return;
   }
-  var exported = module.exports;
-  var Comp = exported && exported.default;
-  if (!Comp && exported) {
-    var keys = Object.keys(exported);
-    for (var i = 0; i < keys.length; i++) {
-      var candidate = exported[keys[i]];
-      if (typeof candidate === "function" && /^[A-Z]/.test(keys[i])) {
-        Comp = candidate;
-        break;
-      }
-    }
-  }
+  var Comp = module.exports && module.exports.default;
   if (!Comp) {
-    document.getElementById("root").innerHTML = '<pre style="color:#f87171;padding:16px;font-family:var(--font-mono)">Artifact must export a React component (export default function App() ...).</pre>';
+    window.__t3ReportArtifactError("Artifact must export a default React component.", document.getElementById("root"));
     return;
   }
   class ErrorBoundary extends React.Component {
     constructor(props) { super(props); this.state = { error: null }; }
+    componentDidCatch(error) { window.__t3ReportArtifactError(error); }
     static getDerivedStateFromError(error) { return { error: error }; }
     render() {
       if (this.state.error) {
@@ -208,7 +205,7 @@ ${vendorSlots}
 </script>
 </body>
 </html>`;
-  return injectArtifactDocumentCsp(injectHtmlRenderBootstrap(rawHtml));
+  return prepareArtifactShell(rawHtml);
 }
 
 function buildSvgShellHtml(svgSource: string): string {
@@ -221,7 +218,7 @@ function buildSvgShellHtml(svgSource: string): string {
 </head>
 <body>${svgSource}</body>
 </html>`;
-  return injectArtifactDocumentCsp(injectHtmlRenderBootstrap(rawHtml));
+  return prepareArtifactShell(rawHtml);
 }
 
 function buildMermaidShellHtml(mermaidSource: string): string {
@@ -237,19 +234,21 @@ function buildMermaidShellHtml(mermaidSource: string): string {
 ${artifactVendorSlot("mermaid")}
 <script>
 (function() {
-  var source = ${JSON.stringify(mermaidSource)};
+  var source = ${JSON.stringify(mermaidSource).replaceAll("<", "\\u003c")};
   var root = document.getElementById("diagram-root");
   var mermaid = window.__T3_MODS__ && window.__T3_MODS__["mermaid"];
   var renderSeq = 0;
   async function renderForScheme() {
-    if (!mermaid) return;
-    var isDark = document.documentElement.classList.contains("dark") || getComputedStyle(document.documentElement).colorScheme !== "light";
-    mermaid.initialize({ startOnLoad: false, theme: isDark ? "dark" : "default", securityLevel: "strict", flowchart: { useMaxWidth: false }, sequence: { useMaxWidth: false } });
+    var seq = ++renderSeq;
     try {
-      var res = await mermaid.render("t3-mermaid-" + (++renderSeq), source);
+      if (!mermaid) throw new Error("Mermaid runtime unavailable.");
+      var isDark = document.documentElement.classList.contains("dark") || getComputedStyle(document.documentElement).colorScheme !== "light";
+      mermaid.initialize({ startOnLoad: false, theme: isDark ? "dark" : "default", securityLevel: "strict", flowchart: { useMaxWidth: false }, sequence: { useMaxWidth: false } });
+      var res = await mermaid.render("t3-mermaid-" + seq, source);
+      if (seq !== renderSeq) return;
       root.innerHTML = res.svg;
     } catch (err) {
-      root.innerHTML = '<pre style="color:#f87171;padding:16px;white-space:pre-wrap;font-family:var(--font-mono)">' + String(err) + '</pre>';
+      if (seq === renderSeq) window.__t3ReportArtifactError(err, root);
     }
   }
   renderForScheme();
@@ -258,7 +257,7 @@ ${artifactVendorSlot("mermaid")}
 </script>
 </body>
 </html>`;
-  return injectArtifactDocumentCsp(injectHtmlRenderBootstrap(rawHtml));
+  return prepareArtifactShell(rawHtml);
 }
 
 export const compileArtifactSource = Effect.fn("ArtifactCompiler.compile")(function* (input: {
@@ -299,7 +298,7 @@ export const compileArtifactSource = Effect.fn("ArtifactCompiler.compile")(funct
           detail: `HTML artifacts run offline with strict CSP and cannot load external URL "${externalUrl}". Inline CSS/JS directly, or use kind: "react" with built-in libraries (${ALLOWED_IMPORTS_LABEL}).`,
         });
       }
-      const shellHtml = injectArtifactDocumentCsp(injectHtmlRenderBootstrap(input.source));
+      const shellHtml = prepareArtifactShell(input.source);
       return { shellHtml, vendorLibs: [] } satisfies CompiledArtifactOutput;
     }
 

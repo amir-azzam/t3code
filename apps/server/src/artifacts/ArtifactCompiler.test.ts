@@ -64,6 +64,25 @@ describe("ArtifactCompiler", () => {
     }),
   );
 
+  it.effect("keeps Mermaid text inside its script and installs the reporter before user code", () =>
+    Effect.gen(function* () {
+      const diagram = yield* compileArtifactSource({
+        kind: "mermaid",
+        source: 'graph TD\nA["</script><script>unexpected()</script>"]',
+      });
+      expect(diagram.shellHtml).not.toContain("<script>unexpected()");
+      const html = yield* compileArtifactSource({
+        kind: "html",
+        source: '<script>throw Error("early")</script>',
+      });
+      const shell = html.shellHtml ?? "";
+      expect(shell).toContain("unhandledrejection");
+      expect(shell.indexOf("unhandledrejection")).toBeLessThan(
+        shell.indexOf('throw Error("early")'),
+      );
+    }),
+  );
+
   it.effect("compiles SVG, Mermaid, Markdown, and Code artifacts cleanly", () =>
     Effect.gen(function* () {
       const svg = yield* compileArtifactSource({

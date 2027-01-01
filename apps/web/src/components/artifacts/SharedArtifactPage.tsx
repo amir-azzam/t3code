@@ -1,7 +1,5 @@
 import {
   artifactExportFileName,
-  artifactKindLabel,
-  assembleArtifactDocument,
   fetchSharedArtifactPayload,
   toPublicArtifactSource,
 } from "@t3tools/client-runtime/state/artifacts";
@@ -10,30 +8,28 @@ import {
   type PublicArtifactReadResult,
 } from "@t3tools/contracts/artifactShare";
 import {
-  ARTIFACT_IFRAME_SANDBOX,
+  type ArtifactViewport,
   artifactDownloadFileName,
   artifactHasCompiledDocument,
   buildArtifactImportAppLink,
 } from "@t3tools/shared/artifact";
-import { htmlRenderThemeMessage } from "@t3tools/shared/htmlRender";
 import { T, useGT } from "gt-react";
-import {
-  CheckIcon,
-  Code2Icon,
-  CopyIcon,
-  DownloadIcon,
-  EyeIcon,
-  FileJsonIcon,
-  LinkIcon,
-  MoonIcon,
-  SunIcon,
-} from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { CheckIcon, FileJsonIcon, LinkIcon, MoonIcon, SunIcon } from "lucide-react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 import ChatMarkdown from "~/components/ChatMarkdown";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
-import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
+import { ArtifactActions } from "./ArtifactActions";
+import { ArtifactKindIcon } from "./ArtifactKindIcon";
+import {
+  ArtifactViewToggle,
+  ArtifactViewportMenu,
+  ArtifactResponsiveFrame,
+  useArtifactDocument,
+} from "./ArtifactResponsiveFrame";
+import { T3Wordmark } from "../T3Wordmark";
+import { MenuItem, MenuSeparator } from "../ui/menu";
 import { useTheme } from "~/hooks/useTheme";
 import { ReadOnlySourcePreview } from "../files/AttachmentFilePreview";
 import { Button } from "../ui/button";
@@ -59,28 +55,11 @@ type Loaded =
   | {
       readonly status: "ready";
       readonly artifact: PublicArtifactReadResult;
-      /** The runnable document of a compiled kind, else null. */
-      readonly html: string | null;
+      readonly document: {
+        shellHtml: string;
+        vendorAssets: PublicArtifactReadResult["vendorAssets"];
+      } | null;
     };
-
-async function loadSharedArtifact(shareUrl: string, signal: AbortSignal): Promise<Loaded> {
-  const artifact = await fetchSharedArtifactPayload(shareUrl, signal);
-  const html =
-    artifact.shellHtml === undefined || !artifactHasCompiledDocument(artifact.kind)
-      ? null
-      : await assembleArtifactDocument({
-          document: { shellHtml: artifact.shellHtml, vendorAssets: artifact.vendorAssets },
-          resolveUrl: (relativeUrl) => relativeUrl,
-          fetcher: {
-            fetchText: async (url) => {
-              const response = await fetch(url);
-              if (!response.ok) throw new Error(`${response.status}`);
-              return response.text();
-            },
-          },
-        });
-  return { status: "ready", artifact, html };
-}
 
 export function SharedArtifactPage() {
   const token = useSyncExternalStore(subscribeShareToken, readShareToken);
@@ -93,28 +72,29 @@ function SharedArtifactView({ token }: { readonly token: string }) {
   const [loaded, setLoaded] = useState<Loaded>({ status: "loading" });
   const [showSource, setShowSource] = useState(false);
   const { resolvedTheme, setTheme } = useTheme();
-  const theme = useHtmlRenderTheme();
-  const frameRef = useRef<HTMLIFrameElement>(null);
+  const [viewport, setViewport] = useState<ArtifactViewport>("full");
   const source = useCopyToClipboard();
   const link = useCopyToClipboard();
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches the shared artifact from the server that served this page
   useEffect(() => {
     const controller = new AbortController();
-    void loadSharedArtifact(shareUrl, controller.signal).then(
-      (next) => setLoaded(next),
+    void fetchSharedArtifactPayload(shareUrl, controller.signal).then(
+      (artifact) => {
+        if (controller.signal.aborted) return;
+        const { shellHtml, vendorAssets, kind } = artifact;
+        const document =
+          shellHtml && artifactHasCompiledDocument(kind) ? { shellHtml, vendorAssets } : null;
+        setLoaded({ status: "ready", artifact, document });
+      },
       () => {
         if (!controller.signal.aborted) setLoaded({ status: "unavailable" });
       },
     );
     return () => controller.abort();
   }, [shareUrl]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes theme changes into the sandboxed artifact iframe
-  useEffect(() => {
-    frameRef.current?.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*");
-  }, [theme]);
-
+  const documentData = loaded.status === "ready" ? loaded.document : null;
+  const { state, retry } = useArtifactDocument(documentData);
   const title = loaded.status === "ready" ? loaded.artifact.title : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- names the browser tab after the shared artifact
   useEffect(() => {
@@ -123,87 +103,83 @@ function SharedArtifactView({ token }: { readonly token: string }) {
 
   if (loaded.status !== "ready") {
     return (
-      <div className="flex h-full items-center justify-center bg-background p-6 text-sm text-muted-foreground">
-        {loaded.status === "loading"
-          ? gt`Loading artifact...`
-          : gt`This shared artifact is not available.`}
+      <div className="flex h-full flex-col items-center justify-center gap-3 bg-background p-6 text-sm text-muted-foreground">
+        {loaded.status === "loading" ? (
+          gt`Loading artifact...`
+        ) : (
+          <>
+            <h1 className="font-medium text-foreground">{gt`This link is unavailable`}</h1>
+            <span>{gt`Check the link or ask for a new one.`}</span>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => window.location.reload()}
+            >{gt`Retry`}</Button>
+          </>
+        )}
       </div>
     );
   }
-
-  const { artifact, html } = loaded;
-  const isMarkdown = artifact.kind === "markdown";
-  const sourceOnly = html === null && !isMarkdown;
-
+  const { artifact } = loaded;
+  const { kind, version, content, language } = artifact;
+  const code = showSource || (!documentData && kind !== "markdown");
+  const filename = artifactDownloadFileName(artifact.title, kind, "source", language);
   return (
-    <div className="flex h-full min-h-0 flex-col bg-background text-foreground">
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="rounded bg-muted px-1.5 py-0.5 text-2xs font-medium text-muted-foreground">
-            {artifactKindLabel(artifact.kind)}
+    <div className="@container flex h-full min-h-0 flex-col bg-background text-foreground">
+      <header className="flex h-11 shrink-0 items-center gap-2 overflow-x-auto border-b px-3">
+        <T3Wordmark
+          className="hidden h-4 shrink-0 text-muted-foreground @[38rem]:block"
+          aria-label="T3"
+        />
+        <ArtifactKindIcon kind={kind} />
+        <h1 className="min-w-12 flex-1 truncate text-sm font-medium">{artifact.title}</h1>
+        <span className="text-xs text-muted-foreground tabular-nums">{`v${version}`}</span>
+        {(documentData || kind === "markdown") && (
+          <ArtifactViewToggle
+            preview
+            value={code ? "code" : "preview"}
+            onChange={(next) => setShowSource(next === "code")}
+          />
+        )}
+        {!code && (kind === "react" || kind === "html") && (
+          <ArtifactViewportMenu value={viewport} onChange={setViewport} />
+        )}
+        <Button
+          size="xs"
+          variant="ghost"
+          aria-label={gt`Copy link`}
+          onClick={() => link.copyToClipboard(shareUrl)}
+        >
+          {link.isCopied ? <CheckIcon /> : <LinkIcon />}
+          <span className="hidden @[40rem]:inline">
+            <T>Copy link</T>
           </span>
-          <h1 className="truncate text-sm font-medium">{artifact.title}</h1>
-          <span className="text-xs text-muted-foreground">{`v${artifact.version}`}</span>
-        </div>
-        <div className="flex flex-wrap items-center gap-1">
-          {sourceOnly ? null : (
-            <>
-              <Button
-                size="xs"
-                variant={showSource ? "ghost" : "secondary"}
-                onClick={() => setShowSource(false)}
-              >
-                <EyeIcon className="mr-1 size-3.5" />
-                {gt`Preview`}
-              </Button>
-              <Button
-                size="xs"
-                variant={showSource ? "secondary" : "ghost"}
-                onClick={() => setShowSource(true)}
-              >
-                <Code2Icon className="mr-1 size-3.5" />
-                {gt`Source`}
-              </Button>
-            </>
-          )}
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label={gt`Copy source`}
-            title={gt`Copy source`}
-            onClick={() => source.copyToClipboard(artifact.content)}
-          >
-            {source.isCopied ? (
-              <CheckIcon className="size-3.5" />
-            ) : (
-              <CopyIcon className="size-3.5" />
-            )}
-          </Button>
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label={gt`Download`}
-            title={gt`Download`}
-            onClick={() =>
-              downloadTextFile(
-                artifactDownloadFileName(
-                  artifact.title,
-                  artifact.kind,
-                  html === null ? "source" : "document",
-                  artifact.language,
-                ),
-                html ?? artifact.content,
-                html === null ? "text/plain" : "text/html",
-              )
-            }
-          >
-            <DownloadIcon className="size-3.5" />
-          </Button>
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label={gt`Export artifact file`}
-            title={gt`Export artifact file`}
+        </Button>
+        <Button
+          size="xs"
+          render={<a href={buildArtifactImportAppLink(shareUrl)} />}
+          aria-label={gt`Open in T3 Code`}
+        >
+          <span className="hidden @[32rem]:inline">
+            <T>Open in T3 Code</T>
+          </span>
+          <T3Wordmark className="h-3 @[32rem]:hidden" />
+        </Button>
+        <ArtifactActions
+          copy={() => source.copyToClipboard(content)}
+          downloadSource={() => downloadTextFile(filename, content, "text/plain")}
+          downloadHtml={
+            state.status === "ready"
+              ? () =>
+                  downloadTextFile(
+                    artifactDownloadFileName(artifact.title, kind, "document", language),
+                    state.html,
+                    "text/html",
+                  )
+              : null
+          }
+        >
+          <MenuItem
             onClick={() =>
               downloadTextFile(
                 artifactExportFileName(artifact.title),
@@ -212,65 +188,53 @@ function SharedArtifactView({ token }: { readonly token: string }) {
               )
             }
           >
-            <FileJsonIcon className="size-3.5" />
-          </Button>
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label={resolvedTheme === "dark" ? gt`Use light theme` : gt`Use dark theme`}
-            title={resolvedTheme === "dark" ? gt`Use light theme` : gt`Use dark theme`}
-            onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
-          >
+            <FileJsonIcon />
+            {gt`Export file`}
+          </MenuItem>
+          <MenuSeparator />
+          <MenuItem onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}>
             {resolvedTheme === "dark" ? (
-              <SunIcon className="size-3.5" />
+              <>
+                <SunIcon />
+                {gt`Use light theme`}
+              </>
             ) : (
-              <MoonIcon className="size-3.5" />
+              <>
+                <MoonIcon />
+                {gt`Use dark theme`}
+              </>
             )}
-          </Button>
-          <Button size="xs" variant="outline" onClick={() => link.copyToClipboard(shareUrl)}>
-            {link.isCopied ? (
-              <CheckIcon className="mr-1 size-3.5" />
-            ) : (
-              <LinkIcon className="mr-1 size-3.5" />
-            )}
-            <T>Copy link</T>
-          </Button>
-          <Button size="xs" render={<a href={buildArtifactImportAppLink(shareUrl)} />}>
-            <T>Open in T3 Code</T>
-          </Button>
-        </div>
+          </MenuItem>
+        </ArtifactActions>
       </header>
-      <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        {html !== null && !showSource ? (
-          <iframe
-            ref={frameRef}
-            title={artifact.title}
-            sandbox={ARTIFACT_IFRAME_SANDBOX}
-            srcDoc={html}
-            onLoad={() =>
-              frameRef.current?.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*")
-            }
-            className="block h-full w-full border-0 bg-background"
-          />
-        ) : isMarkdown && !showSource ? (
-          <div className="min-h-0 flex-1 overflow-auto p-5">
+      <main className="min-h-0 flex-1 overflow-hidden">
+        {code ? (
+          <ReadOnlySourcePreview name={filename} text={content} />
+        ) : kind === "markdown" ? (
+          <div className="h-full overflow-auto p-5">
             <ChatMarkdown
               cwd={undefined}
-              text={artifact.content}
+              text={content}
               parseRawHtml={false}
               extensions={SHARED_MARKDOWN}
             />
           </div>
+        ) : state.status === "ready" ? (
+          <ArtifactResponsiveFrame title={artifact.title} html={state.html} viewport={viewport} />
+        ) : state.status === "error" ? (
+          <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
+            {gt`Could not load preview.`}
+            <div className="flex gap-2">
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => setShowSource(true)}
+              >{gt`View code`}</Button>
+              <Button size="xs" onClick={retry}>{gt`Retry`}</Button>
+            </div>
+          </div>
         ) : (
-          <ReadOnlySourcePreview
-            name={artifactDownloadFileName(
-              artifact.title,
-              artifact.kind,
-              "source",
-              artifact.language,
-            )}
-            text={artifact.content}
-          />
+          <p className="p-4 text-sm text-muted-foreground">{gt`Preparing artifact...`}</p>
         )}
       </main>
     </div>

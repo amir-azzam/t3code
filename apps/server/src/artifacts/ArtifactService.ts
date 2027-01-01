@@ -40,6 +40,7 @@ import {
   artifactSourceFileExtension,
   isValidArtifactId,
   normalizeArtifactSlug,
+  parseUnifiedDiffLines,
 } from "@t3tools/shared/artifact";
 import { createTwoFilesPatch } from "diff";
 import * as Context from "effect/Context";
@@ -656,9 +657,9 @@ const make = Effect.gen(function* () {
     );
     let additions = 0;
     let deletions = 0;
-    for (const line of unifiedDiff.split("\n")) {
-      if (line.startsWith("+") && !line.startsWith("+++")) additions++;
-      else if (line.startsWith("-") && !line.startsWith("---")) deletions++;
+    for (const line of parseUnifiedDiffLines(unifiedDiff)) {
+      if (line.kind === "addition") additions++;
+      else if (line.kind === "deletion") deletions++;
     }
     return {
       threadId: input.threadId,

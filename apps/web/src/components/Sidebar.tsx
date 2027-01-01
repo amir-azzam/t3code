@@ -4005,6 +4005,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               artifacts={sidebarArtifacts.artifacts}
               searchQuery={threadSearchQuery}
               activeArtifactId={activeArtifactId}
+              activeThreadRef={routeThreadRef ?? null}
+              onClearSearch={clearThreadSearch}
               onClose={() => setShowArtifactsSidebar(false)}
               onSelectArtifact={(ref, artifactId, title) => {
                 void navigateToThread(ref);

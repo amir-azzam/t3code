@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
-  artifactKindLabel,
   countUnseenArtifacts,
   filterEnvironmentArtifacts,
   latestArtifactTimestamp,
@@ -19,7 +18,8 @@ import { ArrowLeftIcon, EyeIcon, EyeOffIcon, LayersIcon } from "lucide-react";
 import { useState } from "react";
 
 import { cn } from "~/lib/utils";
-import { useRightPanelStore } from "~/rightPanelStore";
+import { ArtifactKindIcon } from "../artifacts/ArtifactKindIcon";
+import { toastManager } from "../ui/toast";
 import { artifactEnvironment } from "~/state/artifacts";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../ui/button";
@@ -116,13 +116,6 @@ export function SidebarArtifactsButton(props: {
           aria-hidden
           className="pointer-events-none absolute top-1 right-1 size-2 rounded-full bg-primary ring-2 ring-sidebar"
         />
-      ) : props.visibleCount > 0 ? (
-        <span
-          aria-hidden
-          className="pointer-events-none absolute -top-0.5 -right-0.5 flex min-w-3.5 items-center justify-center rounded-full bg-muted px-1 text-3xs leading-3.5 font-medium text-foreground ring-1 ring-sidebar"
-        >
-          {props.visibleCount > 99 ? "99+" : props.visibleCount}
-        </span>
       ) : null}
     </SidebarHeaderIconButton>
   );
@@ -132,6 +125,8 @@ export function SidebarArtifactsList(props: {
   readonly environmentId: EnvironmentId | null;
   readonly artifacts: ReadonlyArray<EnvironmentArtifactHead>;
   readonly searchQuery: string;
+  readonly activeThreadRef: ScopedThreadRef | null;
+  readonly onClearSearch: () => void;
   readonly activeArtifactId: string | null;
   readonly onClose: () => void;
   readonly onSelectArtifact: (ref: ScopedThreadRef, artifactId: string, title: string) => void;
@@ -141,6 +136,32 @@ export function SidebarArtifactsList(props: {
   const setVisibility = useAtomCommand(artifactEnvironment.setVisibility, {
     reportFailure: false,
   });
+
+  const canUnhide = useAtomValue(
+    artifactEnvironment.setVisibility.permissionAtom(props.environmentId),
+  );
+  const [pending, setPending] = useState<EnvironmentArtifactHead | null>(null);
+  const open = async (head: EnvironmentArtifactHead) => {
+    if (!props.environmentId) return;
+    if (head.hiddenAt !== null) {
+      if (!canUnhide || pending) return;
+      setPending(head);
+      const result = await setVisibility({
+        environmentId: props.environmentId,
+        input: { threadId: head.threadId, artifactId: head.id, hidden: false },
+      });
+      setPending(null);
+      if (result._tag !== "Success") {
+        toastManager.add({ title: gt`Failed to update artifact visibility` });
+        return;
+      }
+    }
+    props.onSelectArtifact(
+      scopeThreadRef(props.environmentId, head.threadId),
+      head.id,
+      head.latest.title,
+    );
+  };
 
   const hiddenCount = props.artifacts.filter((head) => head.hiddenAt !== null).length;
   const filtered = filterEnvironmentArtifacts(props.artifacts, props.searchQuery, showHidden);
@@ -161,7 +182,7 @@ export function SidebarArtifactsList(props: {
           <span className="truncate text-xs font-semibold text-sidebar-foreground">
             {gt`Artifacts`}
           </span>
-          <span className="rounded-full bg-sidebar-row-selected px-1.5 py-0.5 text-3xs font-medium text-sidebar-muted-foreground">
+          <span className="text-xs tabular-nums text-sidebar-muted-foreground">
             {filtered.length}
           </span>
         </div>
@@ -170,19 +191,11 @@ export function SidebarArtifactsList(props: {
             type="button"
             size="xs"
             variant="ghost-muted"
+            aria-pressed={showHidden}
             onClick={() => setShowHidden((prev) => !prev)}
           >
-            {showHidden ? (
-              <>
-                <EyeOffIcon className="mr-1 size-3" />
-                {gt`Hide hidden`}
-              </>
-            ) : (
-              <>
-                <EyeIcon className="mr-1 size-3" />
-                {gt`Hidden (${{ count: hiddenCount }})`}
-              </>
-            )}
+            {showHidden ? <EyeOffIcon className="size-3.5" /> : <EyeIcon className="size-3.5" />}
+            {gt`Show hidden`}
           </Button>
         ) : null}
       </div>
@@ -193,56 +206,50 @@ export function SidebarArtifactsList(props: {
           <span className="font-medium text-sidebar-foreground">
             {props.searchQuery.trim().length > 0 ? gt`No matching artifacts` : gt`No artifacts yet`}
           </span>
-          <span className="text-2xs">
-            {gt`Ask an agent to build a React app, chart, or diagram as an artifact.`}
-          </span>
+          {props.searchQuery.trim() ? (
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={props.onClearSearch}
+            >{gt`Clear search`}</Button>
+          ) : (
+            <span className="text-2xs">
+              {gt`Ask an agent to build a React app, chart, or diagram as an artifact.`}
+            </span>
+          )}
         </div>
       ) : (
         <div className="flex flex-col gap-1">
           {filtered.map((head) => {
             const isHidden = head.hiddenAt !== null;
-            const isSelected = props.activeArtifactId === head.id;
+            const isSelected =
+              props.activeThreadRef?.environmentId === props.environmentId &&
+              props.activeThreadRef?.threadId === head.threadId &&
+              props.activeArtifactId === head.id;
+            const disabled = isHidden && (!canUnhide || pending !== null);
             return (
               <div
                 key={`${head.threadId}:${head.id}`}
                 className={cn(
-                  "group flex items-start gap-2 rounded-md border border-transparent px-2 py-2 transition-colors hover:bg-sidebar-row-hover",
-                  isSelected && "border-sidebar-border bg-sidebar-row-selected",
+                  "group flex h-12 items-center gap-2 rounded-md px-2 transition-colors hover:bg-sidebar-row-hover",
+                  isSelected && "bg-sidebar-row-selected",
                   isHidden && "opacity-65",
                 )}
               >
                 <button
                   type="button"
-                  className="flex min-w-0 flex-1 cursor-pointer items-start gap-2 text-left"
-                  onClick={() => {
-                    if (props.environmentId === null) return;
-                    const ref = scopeThreadRef(props.environmentId, head.threadId);
-                    if (isHidden) {
-                      void setVisibility({
-                        environmentId: props.environmentId,
-                        input: { threadId: head.threadId, artifactId: head.id, hidden: false },
-                      }).then((res) => {
-                        if (res._tag === "Success") {
-                          props.onSelectArtifact(ref, head.id, head.latest.title);
-                        }
-                      });
-                      return;
-                    }
-                    props.onSelectArtifact(ref, head.id, head.latest.title);
-                  }}
+                  className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 text-start disabled:cursor-default"
+                  aria-current={isSelected || undefined}
+                  disabled={disabled}
+                  onClick={() => void open(head)}
                 >
-                  <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded bg-sidebar-row-selected text-sidebar-foreground">
-                    <LayersIcon className="size-3.5" />
-                  </span>
+                  <ArtifactKindIcon kind={head.latest.kind} />
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-1.5">
                       <span className="truncate text-xs font-medium text-sidebar-foreground">
                         {head.latest.title}
                       </span>
-                      <span className="shrink-0 rounded bg-sidebar-row-selected px-1 py-0.5 text-3xs font-medium text-sidebar-muted-foreground">
-                        {artifactKindLabel(head.latest.kind)}
-                      </span>
-                      <span className="shrink-0 text-3xs text-sidebar-muted-foreground">
+                      <span className="shrink-0 text-2xs text-sidebar-muted-foreground tabular-nums">
                         {`v${head.latest.version}`}
                       </span>
                     </span>
@@ -256,21 +263,8 @@ export function SidebarArtifactsList(props: {
                     type="button"
                     size="xs"
                     variant="ghost-muted"
-                    onClick={() => {
-                      if (props.environmentId === null) return;
-                      const ref = scopeThreadRef(props.environmentId, head.threadId);
-                      void setVisibility({
-                        environmentId: props.environmentId,
-                        input: { threadId: head.threadId, artifactId: head.id, hidden: false },
-                      }).then((res) => {
-                        if (res._tag === "Success") {
-                          useRightPanelStore.getState().openArtifact(ref, {
-                            artifactId: head.id,
-                            title: head.latest.title,
-                          });
-                        }
-                      });
-                    }}
+                    disabled={disabled}
+                    onClick={() => void open(head)}
                   >
                     {gt`Unhide`}
                   </Button>
