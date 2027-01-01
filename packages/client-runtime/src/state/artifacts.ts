@@ -366,12 +366,23 @@ export function resolveArtifactComparisonRange(
   return fromVersion === null ? null : { fromVersion, toVersion };
 }
 
+function conciseRuntimeStack(message: string, stack: string): string {
+  const lines = stack
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  if (lines.length === 0) return "";
+  const withoutDuplicateHeader = lines[0]?.includes(message) ? lines.slice(1) : lines;
+  return withoutDuplicateHeader.slice(0, 2).join("\n");
+}
+
 export function buildArtifactErrorFixDraft(
   input: Parameters<typeof artifactContextRecord>[0] & { readonly error: ArtifactRuntimeError },
 ) {
   const { message, stack } = input.error;
+  const topStack = conciseRuntimeStack(message, stack);
   return {
-    text: [`Fix this runtime error in artifact v${input.version}:`, message, stack]
+    text: [`Fix this runtime error in artifact v${input.version}:`, message, topStack]
       .filter(Boolean)
       .join("\n"),
     context: artifactContextRecord(input),
