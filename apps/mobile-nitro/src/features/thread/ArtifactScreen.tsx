@@ -53,7 +53,8 @@ import { queueComposerDraft } from "./Composer.tsx";
 import { useHtmlRenderTheme } from "./htmlRenderTheme.ts";
 
 const EMPTY_RESULT_ATOM = Atom.make(AsyncResult.initial<never, never>(false));
-const VIEWPORT_KEYS: ReadonlyArray<ArtifactViewport> = ["full", "tablet", "mobile"];
+// Nitro WebView does not support CSS scale transforms, so offer presets that fit without clipping.
+const VIEWPORT_KEYS: ReadonlyArray<ArtifactViewport> = ["full", "mobile"];
 
 export function ArtifactScreen() {
   const m = useMessages();
@@ -90,6 +91,18 @@ export function ArtifactScreen() {
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [shareUrls, setShareUrls] = useState<ReadonlyArray<ArtifactShareUrl>>([]);
   const [mutating, setMutating] = useState(false);
+
+  const selectVersion = (version: number, latestVersion: number) => {
+    setCompareFrom(null);
+    setCompareTo(null);
+    setSelection((prev) => selectArtifactVersion(prev, version, latestVersion));
+  };
+
+  const jumpToLatest = () => {
+    setCompareFrom(null);
+    setCompareTo(null);
+    setSelection((prev) => jumpToLatestArtifactVersion(prev));
+  };
 
   const canRestore = useAtomValue(artifactEnvironment.restore.permissionAtom(params.environmentId));
   const canHide = useAtomValue(
@@ -358,7 +371,12 @@ export function ArtifactScreen() {
     const existing = readComposerDraft(draftKey).text;
     const next = [existing, `${ref}\n${draft.text}`].filter(Boolean).join("\n\n");
     queueComposerDraft(threadRef, next, "replace");
-    navigation.goBack();
+    navigation.navigate("Thread", {
+      environmentId: params.environmentId,
+      threadId: params.threadId,
+      title: "",
+      subtitle: "",
+    });
   };
 
   const reachLabel = (reach: ArtifactShareUrl["reach"]) =>
@@ -369,16 +387,22 @@ export function ArtifactScreen() {
         : m(msg("Local network"));
 
   if (!head || !resolved || !selected) {
+    const loading = AsyncResult.isInitial(listResult) || AsyncResult.isInitial(versionsResult);
     return (
       <View
-        layout={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24 }}
+        layout={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24, gap: 12 }}
         style={{ background: colors.screen }}
       >
         <Text color={colors.muted}>
-          {AsyncResult.isInitial(listResult)
-            ? m(msg("Loading artifact..."))
-            : m(msg("Artifact not found."))}
+          {loading ? m(msg("Loading artifact...")) : m(msg("Artifact not found."))}
         </Text>
+        {head && resolved?.isPinnedToOlder ? (
+          <Pressable onPress={jumpToLatest}>
+            <Text color={colors.primaryText} fontSize={13}>
+              {m(msg`Go to v${{ version: head.latest.version }}`)}
+            </Text>
+          </Pressable>
+        ) : null}
       </View>
     );
   }
@@ -424,7 +448,7 @@ export function ArtifactScreen() {
         </Pressable>
 
         {resolved.newerVersionAvailable !== null ? (
-          <Pressable onPress={() => setSelection((prev) => jumpToLatestArtifactVersion(prev))}>
+          <Pressable onPress={jumpToLatest}>
             <Text color={colors.primaryText} fontSize={13}>
               {m(msg`Go to v${{ version: resolved.newerVersionAvailable }}`)}
             </Text>
@@ -451,7 +475,10 @@ export function ArtifactScreen() {
             </Text>
           </Pressable>
         ) : canShare ? (
-          <Pressable disabled={mutating} onPress={() => void handleShare(selected.version)}>
+          <Pressable
+            disabled={mutating || !AsyncResult.isSuccess(sharesResult)}
+            onPress={() => void handleShare(selected.version)}
+          >
             <Text color={colors.primaryText} fontSize={13}>
               {m(msg("Share"))}
             </Text>
@@ -495,9 +522,7 @@ export function ArtifactScreen() {
             <Pressable
               key={entry.version}
               onPress={() => {
-                setSelection((prev) =>
-                  selectArtifactVersion(prev, entry.version, head.latest.version),
-                );
+                selectVersion(entry.version, head.latest.version);
                 setShowVersions(false);
               }}
             >
@@ -579,9 +604,11 @@ export function ArtifactScreen() {
 
       <View layout={{ flex: 1 }}>
         {activeTab === "preview" && isCompiledKind ? (
-          assembleError ? (
+          AsyncResult.isFailure(documentResult) || assembleError ? (
             <View layout={{ padding: 16 }}>
-              <Text color={colors.danger}>{assembleError}</Text>
+              <Text color={colors.danger}>
+                {assembleError ?? m(msg("Could not load preview."))}
+              </Text>
             </View>
           ) : assembledHtml !== null ? (
             <View layout={{ flex: 1, alignItems: "center" }}>
@@ -598,7 +625,9 @@ export function ArtifactScreen() {
                 onMessage={(data) => {
                   const parsed = parseArtifactWebViewError(data);
                   if (parsed && documentKey) {
-                    setRuntimeError({ key: documentKey, error: parsed });
+                    setRuntimeError((cur) =>
+                      cur?.key === documentKey ? cur : { key: documentKey, error: parsed },
+                    );
                   }
                 }}
                 onAttach={(send) => {
@@ -687,6 +716,18 @@ export function ArtifactScreen() {
                       {line.text || " "}
                     </Text>
                   ))
+                ) : AsyncResult.isFailure(diffResult) ? (
+                  <Text color={colors.danger} fontSize={12}>
+                    {m(msg("Could not load changes."))}
+                  </Text>
+                ) : diffResult.waiting ? (
+                  <Text color={colors.muted} fontSize={12}>
+                    {m(msg("Loading changes..."))}
+                  </Text>
+                ) : diffData ? (
+                  <Text color={colors.muted} fontSize={12}>
+                    {m(msg("No changes between these versions."))}
+                  </Text>
                 ) : (
                   <Text color={colors.muted} fontSize={12}>
                     {m(msg("No earlier version to compare."))}
@@ -698,8 +739,13 @@ export function ArtifactScreen() {
         ) : (
           <ScrollView layout={{ flex: 1 }}>
             <View layout={{ padding: 12 }}>
-              <Text color={colors.foreground} fontSize={12}>
-                {sourceData?.content ?? m(msg("Loading source..."))}
+              <Text
+                color={AsyncResult.isFailure(sourceResult) ? colors.danger : colors.foreground}
+                fontSize={12}
+              >
+                {AsyncResult.isFailure(sourceResult)
+                  ? m(msg("Could not load source."))
+                  : (sourceData?.content ?? m(msg("Loading source...")))}
               </Text>
             </View>
           </ScrollView>

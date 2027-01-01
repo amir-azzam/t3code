@@ -4,6 +4,7 @@ import {
   type ArtifactKind,
   type ArtifactVendorLib,
 } from "@t3tools/contracts/artifact";
+import { HIDDEN_CHARACTERS } from "./promptLinks.ts";
 
 /**
  * Strict response-header CSP for artifacts: opaque origin with scripts and downloads only.
@@ -220,9 +221,9 @@ const MAX_STACK_LENGTH = 1500;
 function cleanDiagnostic(text: string, limit: number) {
   return text
     .slice(0, limit)
-    .replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, (char) =>
-      char === "\n" || char === "\t" ? char : " ",
-    )
+    .replace(HIDDEN_CHARACTERS, "")
+    .replace(/\u200D/g, "")
+    .replace(/[\p{Cc}]/gu, (char) => (char === "\n" || char === "\t" ? char : " "))
     .trim();
 }
 
@@ -241,13 +242,15 @@ export function parseArtifactRuntimeErrorMessage(data: unknown): ArtifactRuntime
   )
     return null;
   const message = cleanDiagnostic(data.message, MAX_MESSAGE_LENGTH);
-  return message ? { message, stack: cleanDiagnostic(data.stack, MAX_STACK_LENGTH) } : null;
+  if (!message || /^ResizeObserver loop/i.test(message)) return null;
+  return { message, stack: cleanDiagnostic(data.stack, MAX_STACK_LENGTH) };
 }
 
 export function injectArtifactRuntimeErrorReporter(html: string): string {
   const reporter = `<script>(function () {
     function report(error, root) {
       var message = String(error && error.message || error || "Unknown error");
+      if (/^ResizeObserver loop/i.test(message)) return;
       var stack = error && typeof error.stack === "string" ? error.stack : "";
       window.parent.postMessage({ type: "${ARTIFACT_RUNTIME_ERROR_MESSAGE_TYPE}", message: message.slice(0, ${MAX_MESSAGE_LENGTH}), stack: stack.slice(0, ${MAX_STACK_LENGTH}) }, "*");
       if (root) {

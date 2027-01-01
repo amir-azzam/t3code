@@ -154,7 +154,7 @@ export function ArtifactResponsiveFrame(props: {
     const receive = (event: MessageEvent) => {
       if (!event.source || event.source !== frame.current?.contentWindow) return;
       const diagnostic = parseArtifactRuntimeErrorMessage(event.data);
-      if (diagnostic) setError(diagnostic);
+      if (diagnostic) setError((current) => current ?? diagnostic);
     };
     view.addEventListener("message", receive);
     return () => view.removeEventListener("message", receive);

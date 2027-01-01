@@ -225,6 +225,24 @@ describe("client-runtime/state/artifacts", () => {
     });
     expect(draft.text).toContain(error.message);
     expect(draft.text).toContain(error.stack);
+
+    // Strips hidden Unicode tag and zero-width characters and drops ResizeObserver loop noise
+    const hiddenPayload = {
+      type: ARTIFACT_RUNTIME_ERROR_MESSAGE_TYPE,
+      message: "Boom\u200B\u200C\u200D\u{E0048}\u{E0049}!",
+      stack: "at App\uFEFF\u{E0041}",
+    };
+    expect(parseArtifactRuntimeErrorMessage(hiddenPayload)).toEqual({
+      message: "Boom!",
+      stack: "at App",
+    });
+    expect(
+      parseArtifactRuntimeErrorMessage({
+        type: ARTIFACT_RUNTIME_ERROR_MESSAGE_TYPE,
+        message: "ResizeObserver loop completed with undelivered notifications.",
+        stack: "",
+      }),
+    ).toBeNull();
   });
 
   it("tracks both sides across hunks without treating code as file headers", () => {

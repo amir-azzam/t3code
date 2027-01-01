@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   artifactKindLabel,
@@ -26,6 +26,7 @@ import { ArtifactId, EnvironmentId, ThreadId } from "@t3tools/contracts/baseSche
 import {
   ARTIFACT_VIEWPORT_PRESETS,
   artifactHasCompiledDocument,
+  computeArtifactViewportFrame,
   parseUnifiedDiffLines,
   type ArtifactRuntimeError,
   type ArtifactViewport,
@@ -36,7 +37,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Clipboard from "expo-clipboard";
 import { useGT } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 
 import { AppBar } from "../../components/ui/AppBar";
@@ -111,6 +112,23 @@ export function ArtifactScreen({ route }: ArtifactScreenProps) {
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [shareUrls, setShareUrls] = useState<ReadonlyArray<ArtifactShareUrl>>([]);
   const [mutating, setMutating] = useState(false);
+  const windowDims = useWindowDimensions();
+  const [previewSize, setPreviewSize] = useState({
+    width: windowDims.width,
+    height: windowDims.height,
+  });
+
+  const selectVersion = (version: number, latestVersion: number) => {
+    setCompareFrom(null);
+    setCompareTo(null);
+    setSelection((prev) => selectArtifactVersion(prev, version, latestVersion));
+  };
+
+  const jumpToLatest = () => {
+    setCompareFrom(null);
+    setCompareTo(null);
+    setSelection((prev) => jumpToLatestArtifactVersion(prev));
+  };
 
   const listResult = useAtomValue(
     artifactEnvironment.subscribeList({
@@ -332,7 +350,12 @@ export function ArtifactScreen({ route }: ArtifactScreenProps) {
       context: { version: 1, records: [draft.context] },
     });
     if (ok) {
-      navigation.goBack();
+      navigation.dispatch(
+        StackActions.push("Thread", {
+          environmentId: String(environmentId),
+          threadId: String(threadId),
+        }),
+      );
     } else {
       setStatusMessage(gt`Could not add error to draft.`);
     }
@@ -342,6 +365,11 @@ export function ArtifactScreen({ route }: ArtifactScreenProps) {
     reach === "connect" ? gt`Anyone` : reach === "tailnet" ? gt`Tailnet` : gt`Local network`;
 
   const viewportWidth = ARTIFACT_VIEWPORT_PRESETS[viewport];
+  const viewportFrame = computeArtifactViewportFrame(
+    viewport,
+    previewSize.width,
+    previewSize.height,
+  );
   const diffLines = diffQuery.data ? parseUnifiedDiffLines(diffQuery.data.unifiedDiff) : [];
 
   return (
@@ -380,7 +408,7 @@ export function ArtifactScreen({ route }: ArtifactScreenProps) {
 
             {resolved.newerVersionAvailable !== null ? (
               <Pressable
-                onPress={() => setSelection((prev) => jumpToLatestArtifactVersion(prev))}
+                onPress={jumpToLatest}
                 className="rounded-md bg-surface-subtle px-2.5 py-1.5"
               >
                 <Text className="text-xs font-medium text-foreground">
@@ -413,7 +441,7 @@ export function ArtifactScreen({ route }: ArtifactScreenProps) {
               </Pressable>
             ) : canShare ? (
               <Pressable
-                disabled={mutating || sharesQuery.isPending}
+                disabled={mutating || !sharesQuery.isSuccess}
                 onPress={() => void handleShare(selected.version)}
                 className="rounded-md bg-surface-subtle px-2.5 py-1.5"
               >
@@ -462,9 +490,7 @@ export function ArtifactScreen({ route }: ArtifactScreenProps) {
                 <Pressable
                   key={entry.version}
                   onPress={() => {
-                    setSelection((prev) =>
-                      selectArtifactVersion(prev, entry.version, head.latest.version),
-                    );
+                    selectVersion(entry.version, head.latest.version);
                     setShowVersions(false);
                   }}
                   className={`flex-row items-center justify-between rounded-md px-2 py-2 ${entry.version === selected.version ? "bg-surface-strong" : ""}`}
@@ -563,13 +589,23 @@ export function ArtifactScreen({ route }: ArtifactScreenProps) {
                   </Pressable>
                 </View>
               ) : assembledHtml !== null ? (
-                <View className="flex-1 items-center">
+                <View
+                  className="flex-1 items-center overflow-hidden"
+                  onLayout={(event) => {
+                    const { width, height } = event.nativeEvent.layout;
+                    if (width > 0 && height > 0) setPreviewSize({ width, height });
+                  }}
+                >
                   <View
-                    className="flex-1"
                     style={
                       viewportWidth !== null
-                        ? { width: viewportWidth, maxWidth: "100%" }
-                        : { width: "100%" }
+                        ? {
+                            width: viewportFrame.width,
+                            height: viewportFrame.height,
+                            transform: [{ scale: viewportFrame.scale }],
+                            transformOrigin: "top center",
+                          }
+                        : { flex: 1, width: "100%" }
                     }
                   >
                     <WebView
@@ -581,7 +617,9 @@ export function ArtifactScreen({ route }: ArtifactScreenProps) {
                       onMessage={(event: WebViewMessageEvent) => {
                         const parsed = parseArtifactWebViewError(event.nativeEvent.data);
                         if (parsed && documentKey) {
-                          setRuntimeError({ key: documentKey, error: parsed });
+                          setRuntimeError((cur) =>
+                            cur?.key === documentKey ? cur : { key: documentKey, error: parsed },
+                          );
                         }
                       }}
                       onShouldStartLoadWithRequest={(req) =>
@@ -667,7 +705,9 @@ export function ArtifactScreen({ route }: ArtifactScreenProps) {
                     <Text className="text-xs text-foreground-muted">
                       {diffQuery.isPending
                         ? gt`Loading changes...`
-                        : gt`No earlier version to compare.`}
+                        : diffQuery.data
+                          ? gt`No changes between these versions.`
+                          : gt`No earlier version to compare.`}
                     </Text>
                   )}
                 </ScrollView>
@@ -682,9 +722,23 @@ export function ArtifactScreen({ route }: ArtifactScreenProps) {
           </View>
         </>
       ) : (
-        <Text className="p-6 text-sm text-foreground-muted">
-          {AsyncResult.isInitial(listResult) ? gt`Loading artifact...` : gt`Artifact not found.`}
-        </Text>
+        <View className="gap-3 p-6">
+          <Text className="text-sm text-foreground-muted">
+            {AsyncResult.isInitial(listResult) || versionsQuery.isPending
+              ? gt`Loading artifact...`
+              : gt`Artifact not found.`}
+          </Text>
+          {head && resolved?.isPinnedToOlder ? (
+            <Pressable
+              onPress={jumpToLatest}
+              className="self-start rounded-md bg-surface-subtle px-3 py-1.5"
+            >
+              <Text className="text-xs font-medium text-foreground">
+                {gt`Go to v${head.latest.version}`}
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
       )}
     </View>
   );

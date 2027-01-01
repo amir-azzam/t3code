@@ -653,8 +653,14 @@ const make = Effect.gen(function* () {
       toText,
       "",
       "",
-      { context: 3 },
+      { context: 3, timeout: 1000 },
     );
+    if (unifiedDiff === undefined) {
+      return yield* new ArtifactError({
+        code: "invalid_request",
+        detail: "These versions are too different to compare.",
+      });
+    }
     let additions = 0;
     let deletions = 0;
     for (const line of parseUnifiedDiffLines(unifiedDiff)) {
