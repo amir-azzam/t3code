@@ -125,7 +125,7 @@ export function ArtifactChanges(props: {
               >
                 <span
                   aria-hidden
-                  className="me-3 inline-grid grid-cols-2 gap-2 px-2 text-right text-muted-foreground tabular-nums select-none"
+                  className="me-3 inline-grid grid-cols-2 gap-2 px-2 text-right align-top text-muted-foreground tabular-nums select-none"
                 >
                   <span className="w-[6ch]">{line.oldLine}</span>
                   <span className="w-[6ch]">{line.newLine}</span>
