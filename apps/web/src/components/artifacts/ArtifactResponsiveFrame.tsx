@@ -122,7 +122,7 @@ export function ArtifactViewportMenu(props: {
       >
         <Icon className="size-3.5" />
       </SelectTrigger>
-      <SelectPopup matchTriggerWidth={false} align="end">
+      <SelectPopup matchTriggerWidth={false} alignItemWithTrigger={false} align="end">
         {(Object.keys(ARTIFACT_VIEWPORT_PRESETS) as ArtifactViewport[]).map((value) => (
           <SelectItem key={value} value={value}>
             {labels[value]}
