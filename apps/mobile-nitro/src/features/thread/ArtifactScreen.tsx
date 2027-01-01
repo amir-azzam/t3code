@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   artifactKindLabel,
   artifactWebViewHtml,
@@ -24,6 +25,7 @@ import type { ArtifactShareUrl } from "@t3tools/contracts/artifactShare";
 import { ArtifactId } from "@t3tools/contracts/baseSchemas";
 import {
   ARTIFACT_VIEWPORT_PRESETS,
+  computeArtifactViewportFrame,
   artifactHasCompiledDocument,
   parseUnifiedDiffLines,
   type ArtifactRuntimeError,
@@ -37,24 +39,31 @@ import * as Option from "effect/Option";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { ScrollView, Text, View } from "nitro-ui-renderer";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { copyText } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { artifactEnvironment } from "../../state/artifacts.ts";
-import { addComposerDraftRecord, readComposerDraft } from "../../state/composerDrafts.ts";
+import {
+  addComposerDraftRecord,
+  readComposerDraft,
+  waitForComposerDraftsLoaded,
+} from "../../state/composerDrafts.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession } from "../../state/server.ts";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { useTheme } from "../../ui/theme.ts";
 import { type PostToPage, WebView } from "../../ui/WebView.tsx";
+import { useAppearanceTypography } from "../../ui/fonts.ts";
+import { useTheme } from "../../ui/theme.ts";
+import { Markdown } from "../markdown/Markdown.tsx";
 import { queueComposerDraft } from "./Composer.tsx";
+import { useScreenSize } from "./embedWidth.ts";
 import { useHtmlRenderTheme } from "./htmlRenderTheme.ts";
 
 const EMPTY_RESULT_ATOM = Atom.make(AsyncResult.initial<never, never>(false));
-// Nitro WebView does not support CSS scale transforms, so offer presets that fit without clipping.
-const VIEWPORT_KEYS: ReadonlyArray<ArtifactViewport> = ["full", "mobile"];
 
 export function ArtifactScreen() {
   const m = useMessages();
@@ -64,6 +73,9 @@ export function ArtifactScreen() {
   const artifactId = ArtifactId.make(params.artifactId);
   const threadRef = { environmentId: params.environmentId, threadId: params.threadId };
   const theme = useHtmlRenderTheme();
+  const { width: screenWidth } = useScreenSize();
+  const { monoFont } = useAppearanceTypography();
+  const mono = monoFont ? { font: monoFont } : {};
   const post = useRef<PostToPage | null>(null);
 
   const connection = useAtomValue(
@@ -77,7 +89,6 @@ export function ArtifactScreen() {
     pinnedArtifactSelection(params.version),
   );
   const [viewport, setViewport] = useState<ArtifactViewport>("full");
-  const [showVersions, setShowVersions] = useState(false);
   const [showShareSheet, setShowShareSheet] = useState(false);
   const [compareFrom, setCompareFrom] = useState<number | null>(null);
   const [compareTo, setCompareTo] = useState<number | null>(null);
@@ -89,7 +100,7 @@ export function ArtifactScreen() {
     readonly error: ArtifactRuntimeError;
   } | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
-  const [shareUrls, setShareUrls] = useState<ReadonlyArray<ArtifactShareUrl>>([]);
+  const [shareUrls, setShareUrls] = useState<ReturnType<typeof reachableArtifactShareUrls>>([]);
   const [mutating, setMutating] = useState(false);
 
   const selectVersion = (version: number, latestVersion: number) => {
@@ -115,11 +126,15 @@ export function ArtifactScreen() {
     artifactEnvironment.revokeShare.permissionAtom(params.environmentId),
   );
 
+  const canGetUrls = useAtomValue(
+    artifactEnvironment.getShareUrls.permissionAtom(params.environmentId),
+  );
   const sharesAtom = artifactEnvironment.listSharesQuery({
     environmentId: params.environmentId,
     input: {},
   });
   const sharesResult = useAtomValue(sharesAtom);
+  const sharesReady = AsyncResult.isSuccess(sharesResult) && !sharesResult.waiting;
   const share = AsyncResult.isSuccess(sharesResult)
     ? findArtifactShare(sharesResult.value.shares, params.threadId, artifactId)
     : null;
@@ -142,23 +157,49 @@ export function ArtifactScreen() {
       input: { threadId: params.threadId, artifactId, limit: 200 },
     }),
   );
-  const versions = AsyncResult.isSuccess(versionsResult) ? versionsResult.value.versions : [];
+  const recent = AsyncResult.isSuccess(versionsResult) ? versionsResult.value : null;
+  const olderResult = useAtomValue(
+    recent?.hasMore && activeVersion && activeVersion <= (recent.versions.at(-1)?.version ?? 0)
+      ? artifactEnvironment.versionsQuery({
+          environmentId: params.environmentId,
+          input: {
+            threadId: params.threadId,
+            artifactId,
+            limit: 200,
+            beforeVersion: activeVersion + 1,
+          },
+        })
+      : EMPTY_RESULT_ATOM,
+  );
+  const older = AsyncResult.isSuccess(olderResult) ? olderResult.value : null;
+  const versions =
+    older && activeVersion && recent
+      ? [...recent.versions.filter((entry) => entry.version > activeVersion), ...older.versions]
+      : (recent?.versions ?? []);
   const selected =
     head && activeVersion !== undefined
       ? resolveSelectedArtifactVersion(head, versions, activeVersion)
       : null;
 
-  const kind = selected?.kind ?? head?.latest.kind;
+  const kind = selected?.kind;
+  const title = selected?.title;
+  useEffect(() => {
+    if (title && title !== params.title) navigation.setParams({ title });
+  }, [navigation, title, params.title]);
   const isCompiledKind = kind !== undefined && artifactHasCompiledDocument(kind);
   const isResponsiveKind = kind === "react" || kind === "html";
   const rawTab: ArtifactPanelTab = resolved?.activeTab ?? "preview";
   const activeTab: ArtifactPanelTab = rawTab === "preview" && kind === "code" ? "code" : rawTab;
 
-  const prevVersion =
-    activeVersion !== undefined ? previousArtifactVersion(versions, activeVersion) : null;
+  const firstVersion = selected && previousArtifactVersion(versions, selected.version) === null;
   const comparison =
-    activeVersion !== undefined
-      ? resolveArtifactComparisonRange(versions, activeVersion, compareFrom, compareTo)
+    selected && versions.length > 1
+      ? resolveArtifactComparisonRange(
+          versions,
+          selected.version,
+          compareFrom ?? (firstVersion ? selected.version : null),
+          compareTo ?? (firstVersion ? (head?.latest.version ?? null) : null),
+        )
       : null;
 
   const sourceAtom =
@@ -196,17 +237,23 @@ export function ArtifactScreen() {
   const diffResult = useAtomValue(diffAtom);
   const diffData = AsyncResult.isSuccess(diffResult) ? diffResult.value : null;
 
+  const diffLines = useMemo(
+    () => (diffData ? parseUnifiedDiffLines(diffData.unifiedDiff) : []),
+    [diffData],
+  );
+
   const documentKey = documentData
     ? `${params.environmentId}:${params.threadId}:${documentData.artifactId}:${documentData.version}`
     : null;
   const assembledHtml =
     documentKey !== null && assembled?.key === documentKey && assembled.status === "ready"
-      ? artifactWebViewHtml(assembled.html)
+      ? assembled.html
       : null;
   const assembleError =
     documentKey !== null && assembled?.key === documentKey && assembled.status === "error"
       ? assembled.error
       : null;
+  if (runtimeError && runtimeError.key !== documentKey) setRuntimeError(null);
   const activeRuntimeError =
     documentKey !== null && runtimeError?.key === documentKey ? runtimeError.error : null;
 
@@ -214,7 +261,12 @@ export function ArtifactScreen() {
     if (!documentData || !documentKey) return;
     let cancelled = false;
     void loadAssembledArtifactDocument(documentData, httpBaseUrl).then((state) => {
-      if (!cancelled) setAssembled({ key: documentKey, ...state });
+      if (!cancelled)
+        setAssembled(
+          state.status === "ready"
+            ? { key: documentKey, status: "ready", html: artifactWebViewHtml(state.html) }
+            : { key: documentKey, ...state },
+        );
     });
     return () => {
       cancelled = true;
@@ -240,7 +292,7 @@ export function ArtifactScreen() {
     );
     setMutating(false);
     if (result._tag === "Success") {
-      setSelection((prev) => jumpToLatestArtifactVersion(prev));
+      jumpToLatest();
       setStatusMessage(m(msg("Restored version")));
     } else {
       setStatusMessage(m(msg("Could not restore the artifact.")));
@@ -259,6 +311,7 @@ export function ArtifactScreen() {
   };
 
   const handleShare = async (version: number) => {
+    if (!sharesReady || !canShare || mutating) return;
     setMutating(true);
     setStatusMessage(null);
     const result = await runAtomCommand(
@@ -281,7 +334,7 @@ export function ArtifactScreen() {
   };
 
   const handleShowLink = async () => {
-    if (!share) return;
+    if (!share || !sharesReady || !canGetUrls || mutating) return;
     setMutating(true);
     setStatusMessage(null);
     const result = await runAtomCommand(
@@ -305,7 +358,7 @@ export function ArtifactScreen() {
   };
 
   const handleStopSharing = async () => {
-    if (!share) return;
+    if (!share || !sharesReady || !canRevoke || mutating) return;
     setMutating(true);
     const result = await runAtomCommand(
       appAtomRegistry,
@@ -316,7 +369,6 @@ export function ArtifactScreen() {
     setMutating(false);
     if (result._tag === "Success") {
       setShareUrls([]);
-      setShowShareSheet(false);
       setStatusMessage(m(msg("Stopped sharing")));
       appAtomRegistry.refresh(sharesAtom);
     } else {
@@ -346,8 +398,18 @@ export function ArtifactScreen() {
     }
   };
 
-  const handleFixWithAgent = () => {
-    if (!selected || !activeRuntimeError) return;
+  const handleFixWithAgent = async () => {
+    if (!selected || !activeRuntimeError || mutating) return;
+    setMutating(true);
+    const ready = await waitForComposerDraftsLoaded().then(
+      () => true,
+      () => false,
+    );
+    setMutating(false);
+    if (!ready) {
+      setStatusMessage(m(msg("Could not add error to draft.")));
+      return;
+    }
     const draft = buildArtifactErrorFixDraft({
       environmentId: params.environmentId,
       threadId: params.threadId,
@@ -357,26 +419,17 @@ export function ArtifactScreen() {
       title: selected.title,
       error: activeRuntimeError,
     });
-    const draftKey = `${params.environmentId}:${params.threadId}`;
+    const draftKey = scopedThreadKey(threadRef);
     const ok = addComposerDraftRecord(draftKey, draft.context);
     if (!ok) {
       setStatusMessage(m(msg("Could not add error to draft.")));
       return;
     }
-    const ref = formatComposerContextReference({
-      kind: draft.context.kind,
-      contextId: draft.context.contextId,
-      label: draft.context.label,
-    });
+    const ref = formatComposerContextReference(draft.context);
     const existing = readComposerDraft(draftKey).text;
     const next = [existing, `${ref}\n${draft.text}`].filter(Boolean).join("\n\n");
-    queueComposerDraft(threadRef, next, "replace");
-    navigation.navigate("Thread", {
-      environmentId: params.environmentId,
-      threadId: params.threadId,
-      title: "",
-      subtitle: "",
-    });
+    queueComposerDraft(threadRef, next, "append");
+    openAppLink({ kind: "thread", ...threadRef });
   };
 
   const reachLabel = (reach: ArtifactShareUrl["reach"]) =>
@@ -387,7 +440,10 @@ export function ArtifactScreen() {
         : m(msg("Local network"));
 
   if (!head || !resolved || !selected) {
-    const loading = AsyncResult.isInitial(listResult) || AsyncResult.isInitial(versionsResult);
+    const loading =
+      AsyncResult.isInitial(listResult) ||
+      AsyncResult.isInitial(versionsResult) ||
+      olderResult.waiting;
     return (
       <View
         layout={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24, gap: 12 }}
@@ -407,8 +463,85 @@ export function ArtifactScreen() {
     );
   }
 
-  const viewportWidth = ARTIFACT_VIEWPORT_PRESETS[viewport];
-  const diffLines = diffData ? parseUnifiedDiffLines(diffData.unifiedDiff) : [];
+  const preset = isResponsiveKind ? viewport : "full";
+  const viewportWidth = ARTIFACT_VIEWPORT_PRESETS[preset];
+  // A percentage height follows the space left below the toolbar and error bar.
+  const frame = computeArtifactViewportFrame(preset, screenWidth, 100);
+  const closeShare = () => {
+    setShowShareSheet(false);
+    setStatusMessage(null);
+    setShareUrls([]);
+  };
+  const versionMenu = (value: number, onSelect: (version: number) => void, label: string) => (
+    <ArtifactMenu
+      label={label}
+      text={`v${value} ▾`}
+      items={versions.map((entry) => ({
+        id: String(entry.version),
+        title: [
+          `v${entry.version}`,
+          entry.version === head?.latest.version ? m(msg("latest")) : null,
+          entry.language ?? artifactKindLabel(entry.kind),
+          entry.note,
+        ]
+          .filter(Boolean)
+          .join(" · "),
+        selected: entry.version === value,
+        onPress: () => onSelect(entry.version),
+      }))}
+    />
+  );
+  const viewportLabels = {
+    full: m(msg("Full")),
+    tablet: `${m(msg("Tablet"))} ${ARTIFACT_VIEWPORT_PRESETS.tablet}px`,
+    mobile: `${m(msg("Mobile"))} ${ARTIFACT_VIEWPORT_PRESETS.mobile}px`,
+  };
+  const actions: MenuAction[] = [];
+  if (canShare && AsyncResult.isFailure(sharesResult))
+    actions.push({
+      id: "retry-share",
+      title: [m(msg("Share")), m(msg("Retry"))].join(" · "),
+      onPress: () => appAtomRegistry.refresh(sharesAtom),
+    });
+  else if (share && canGetUrls)
+    actions.push({
+      id: "get-link",
+      title: m(msg("Copy link")),
+      disabled: mutating || !sharesReady,
+      onPress: () => void handleShowLink(),
+    });
+  else if (!share && canShare)
+    actions.push({
+      id: "share",
+      title: m(msg("Share")),
+      disabled: mutating || !sharesReady || !selected,
+      onPress: () => {
+        if (selected) void handleShare(selected.version);
+      },
+    });
+  if (canRestore && resolved?.isPinnedToOlder)
+    actions.push({
+      id: "restore",
+      title: m(msg("Restore")),
+      disabled: mutating,
+      onPress: () => void handleRestore(),
+    });
+  if (sourceData)
+    actions.push({
+      id: "copy",
+      title: m(msg("Copy")),
+      onPress: () => {
+        copyText(sourceData.content);
+        setStatusMessage(m(msg("Source copied")));
+      },
+    });
+  if (canHide)
+    actions.push({
+      id: "visibility",
+      title: head?.hiddenAt === null ? m(msg("Hide")) : m(msg("Unhide")),
+      disabled: mutating,
+      onPress: () => void handleToggleHidden(),
+    });
 
   return (
     <View layout={{ flex: 1 }} style={{ background: colors.screen }}>
@@ -417,7 +550,7 @@ export function ArtifactScreen() {
           flexDirection: "row",
           flexWrap: "wrap",
           alignItems: "center",
-          gap: 10,
+          gap: 8,
           paddingLeft: 12,
           paddingRight: 12,
           paddingTop: 8,
@@ -430,7 +563,8 @@ export function ArtifactScreen() {
         ).map((tab) => (
           <Pressable
             key={tab}
-            disabled={tab === "changes" && prevVersion === null}
+            layout={{ paddingVertical: 8 }}
+            disabled={tab === "changes" && !comparison}
             onPress={() => setSelection((prev) => setArtifactPanelTab(prev, tab))}
           >
             <Text color={activeTab === tab ? colors.primaryText : colors.muted} fontSize={13}>
@@ -443,136 +577,29 @@ export function ArtifactScreen() {
           </Pressable>
         ))}
 
-        <Pressable onPress={() => setShowVersions((prev) => !prev)}>
-          <Text color={colors.foreground} fontSize={13}>{`v${selected.version} ▾`}</Text>
-        </Pressable>
-
-        {resolved.newerVersionAvailable !== null ? (
-          <Pressable onPress={jumpToLatest}>
-            <Text color={colors.primaryText} fontSize={13}>
-              {m(msg`Go to v${{ version: resolved.newerVersionAvailable }}`)}
-            </Text>
-          </Pressable>
-        ) : null}
-
-        {activeTab === "preview" && isResponsiveKind ? (
-          <Pressable
-            onPress={() => {
-              const idx = VIEWPORT_KEYS.indexOf(viewport);
-              setViewport(VIEWPORT_KEYS[(idx + 1) % VIEWPORT_KEYS.length] ?? "full");
-            }}
-          >
-            <Text color={colors.muted} fontSize={12}>
-              {viewport === "full" ? m(msg("Full")) : viewport === "tablet" ? "768px" : "390px"}
-            </Text>
-          </Pressable>
-        ) : null}
-
-        {share ? (
-          <Pressable disabled={mutating} onPress={() => void handleShowLink()}>
-            <Text color={colors.primaryText} fontSize={13}>
-              {m(msg("Copy link"))}
-            </Text>
-          </Pressable>
-        ) : canShare ? (
-          <Pressable
-            disabled={mutating || !AsyncResult.isSuccess(sharesResult)}
-            onPress={() => void handleShare(selected.version)}
-          >
-            <Text color={colors.primaryText} fontSize={13}>
-              {m(msg("Share"))}
-            </Text>
-          </Pressable>
-        ) : null}
-
-        {canRestore && resolved.isPinnedToOlder ? (
-          <Pressable disabled={mutating} onPress={() => void handleRestore()}>
-            <Text color={colors.primaryText} fontSize={13}>
-              {m(msg("Restore"))}
-            </Text>
-          </Pressable>
-        ) : null}
-
-        {sourceData ? (
-          <Pressable
-            onPress={() => {
-              copyText(sourceData.content);
-              setStatusMessage(m(msg("Source copied")));
-            }}
-          >
-            <Text color={colors.foreground} fontSize={13}>
-              {m(msg("Copy"))}
-            </Text>
-          </Pressable>
-        ) : null}
-
-        {canHide ? (
-          <Pressable disabled={mutating} onPress={() => void handleToggleHidden()}>
-            <Text color={colors.muted} fontSize={13}>
-              {head.hiddenAt === null ? m(msg("Hide")) : m(msg("Unhide"))}
-            </Text>
-          </Pressable>
-        ) : null}
+        {versionMenu(
+          selected.version,
+          (version) => selectVersion(version, head.latest.version),
+          m(msg("Version")),
+        )}
+        {activeTab === "preview" && isResponsiveKind && (
+          <ArtifactMenu
+            label={m(msg("Viewport"))}
+            text={`${viewportWidth ? `${viewportWidth}px` : viewportLabels.full} ▾`}
+            items={(["full", "tablet", "mobile"] as const).map((key) => ({
+              id: key,
+              title: viewportLabels[key],
+              selected: viewport === key,
+              onPress: () => setViewport(key),
+            }))}
+          />
+        )}
+        {actions.length > 0 && (
+          <ArtifactMenu label={m(msg("More actions"))} text="•••" items={actions} />
+        )}
       </View>
       <View layout={{ height: 1 }} style={{ background: colors.border }} />
-
-      {showVersions && versions.length > 0 ? (
-        <View layout={{ padding: 12, gap: 6 }} style={{ background: colors.cardAlt }}>
-          {versions.map((entry) => (
-            <Pressable
-              key={entry.version}
-              onPress={() => {
-                selectVersion(entry.version, head.latest.version);
-                setShowVersions(false);
-              }}
-            >
-              <Text
-                color={entry.version === selected.version ? colors.primaryText : colors.foreground}
-                fontSize={13}
-              >
-                {entry.note
-                  ? `v${entry.version} · ${entry.note}`
-                  : `v${entry.version} · ${artifactKindLabel(entry.kind)}`}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-      ) : null}
-
-      {showShareSheet ? (
-        <View layout={{ padding: 12, gap: 8 }} style={{ background: colors.cardAlt }}>
-          {shareUrls.map((entry) => (
-            <Pressable key={entry.url} onPress={() => handleCopyUrl(entry.url)}>
-              <Text color={colors.primaryText} fontSize={13}>
-                {`${reachLabel(entry.reach)} · ${m(msg("Copy link"))}`}
-              </Text>
-            </Pressable>
-          ))}
-          <View layout={{ flexDirection: "row", gap: 12 }}>
-            {canShare && share && share.version !== selected.version ? (
-              <Pressable disabled={mutating} onPress={() => void handleShare(selected.version)}>
-                <Text color={colors.primaryText} fontSize={12}>
-                  {m(msg`Update link to v${{ version: selected.version }}`)}
-                </Text>
-              </Pressable>
-            ) : null}
-            {canRevoke && share ? (
-              <Pressable disabled={mutating} onPress={() => void handleStopSharing()}>
-                <Text color={colors.muted} fontSize={12}>
-                  {m(msg("Stop sharing"))}
-                </Text>
-              </Pressable>
-            ) : null}
-            <Pressable onPress={() => setShowShareSheet(false)}>
-              <Text color={colors.muted} fontSize={12}>
-                {m(msg("Close"))}
-              </Text>
-            </Pressable>
-          </View>
-        </View>
-      ) : null}
-
-      {statusMessage ? (
+      {statusMessage && !showShareSheet ? (
         <View layout={{ paddingHorizontal: 12, paddingVertical: 6 }}>
           <Text color={colors.muted} fontSize={12}>
             {statusMessage}
@@ -594,7 +621,7 @@ export function ArtifactScreen() {
           <Text color={colors.danger} fontSize={12} layout={{ flex: 1 }} numberOfLines={2}>
             {activeRuntimeError.message}
           </Text>
-          <Pressable onPress={handleFixWithAgent}>
+          <Pressable disabled={mutating} onPress={() => void handleFixWithAgent()}>
             <Text color={colors.primaryText} fontSize={12}>
               {m(msg("Fix with Agent"))}
             </Text>
@@ -611,15 +638,25 @@ export function ArtifactScreen() {
               </Text>
             </View>
           ) : assembledHtml !== null ? (
-            <View layout={{ flex: 1, alignItems: "center" }}>
+            <View
+              layout={{
+                flex: 1,
+                alignItems: "center",
+                justifyContent: "center",
+                overflow: "hidden",
+              }}
+            >
               <WebView
+                key={documentKey}
                 layout={
                   viewportWidth !== null
-                    ? { flex: 1, width: viewportWidth }
-                    : { flex: 1, width: "100%" }
+                    ? { width: frame.width, height: `${frame.height}%`, flexShrink: 0 }
+                    : { width: "100%", height: "100%" }
                 }
+                style={{ scale: frame.scale }}
+                onLoadEnd={() => post.current?.(htmlRenderThemeMessage(theme))}
                 source={{ html: assembledHtml }}
-                allowedURLs={[]}
+                allowedURLs={["about:blank"]}
                 ephemeral
                 javaScriptEnabled
                 onMessage={(data) => {
@@ -632,7 +669,6 @@ export function ArtifactScreen() {
                 }}
                 onAttach={(send) => {
                   post.current = send;
-                  send(htmlRenderThemeMessage(theme));
                   return () => {
                     if (post.current === send) post.current = null;
                   };
@@ -657,37 +693,33 @@ export function ArtifactScreen() {
                 }}
               >
                 <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                  <Pressable
-                    onPress={() => {
-                      const candidates = versions.filter((v) => v.version !== comparison.toVersion);
-                      const idx = candidates.findIndex((v) => v.version === comparison.fromVersion);
-                      const next = candidates[(idx + 1) % candidates.length];
-                      if (next) setCompareFrom(next.version);
-                    }}
-                  >
-                    <Text
-                      color={colors.foreground}
-                      fontSize={12}
-                    >{`v${comparison.fromVersion} ▾`}</Text>
-                  </Pressable>
+                  {versionMenu(
+                    comparison.fromVersion,
+                    (value) => {
+                      setCompareFrom(value);
+                      setCompareTo(
+                        value === comparison.toVersion
+                          ? comparison.fromVersion
+                          : comparison.toVersion,
+                      );
+                    },
+                    m(msg("From version")),
+                  )}
                   <Text color={colors.muted} fontSize={12}>
                     →
                   </Text>
-                  <Pressable
-                    onPress={() => {
-                      const candidates = versions.filter(
-                        (v) => v.version !== comparison.fromVersion,
+                  {versionMenu(
+                    comparison.toVersion,
+                    (value) => {
+                      setCompareFrom(
+                        value === comparison.fromVersion
+                          ? comparison.toVersion
+                          : comparison.fromVersion,
                       );
-                      const idx = candidates.findIndex((v) => v.version === comparison.toVersion);
-                      const next = candidates[(idx + 1) % candidates.length];
-                      if (next) setCompareTo(next.version);
-                    }}
-                  >
-                    <Text
-                      color={colors.foreground}
-                      fontSize={12}
-                    >{`v${comparison.toVersion} ▾`}</Text>
-                  </Pressable>
+                      setCompareTo(value);
+                    },
+                    m(msg("To version")),
+                  )}
                 </View>
                 {diffData ? (
                   <Text color={colors.muted} fontSize={12}>
@@ -702,6 +734,8 @@ export function ArtifactScreen() {
                   diffLines.map((line) => (
                     <Text
                       key={line.position}
+                      {...mono}
+                      lineHeight={18}
                       color={
                         line.kind === "addition"
                           ? colors.done
@@ -739,18 +773,138 @@ export function ArtifactScreen() {
         ) : (
           <ScrollView layout={{ flex: 1 }}>
             <View layout={{ padding: 12 }}>
-              <Text
-                color={AsyncResult.isFailure(sourceResult) ? colors.danger : colors.foreground}
-                fontSize={12}
-              >
-                {AsyncResult.isFailure(sourceResult)
-                  ? m(msg("Could not load source."))
-                  : (sourceData?.content ?? m(msg("Loading source...")))}
-              </Text>
+              {activeTab === "preview" && kind === "markdown" && sourceData ? (
+                <Markdown text={sourceData.content} onLinkPress={() => {}} />
+              ) : (
+                <Text
+                  {...mono}
+                  color={AsyncResult.isFailure(sourceResult) ? colors.danger : colors.foreground}
+                  fontSize={12}
+                >
+                  {AsyncResult.isFailure(sourceResult)
+                    ? m(msg("Could not load source."))
+                    : (sourceData?.content ?? m(msg("Loading source...")))}
+                </Text>
+              )}
             </View>
           </ScrollView>
         )}
       </View>
+      {showShareSheet ? (
+        <View
+          layout={{
+            position: "absolute",
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+            padding: 16,
+            justifyContent: "center",
+            alignItems: "center",
+          }}
+        >
+          <Pressable
+            layout={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0 }}
+            style={{ background: "#00000055" }}
+            onPress={closeShare}
+          />
+          <ScrollView
+            layout={{ width: "100%", maxWidth: 440, maxHeight: "80%", flex: 0, flexShrink: 1 }}
+            style={{ background: colors.cardAlt, cornerRadius: 16 }}
+          >
+            <View layout={{ padding: 16, gap: 12 }}>
+              <Text color={colors.foreground} fontSize={16} fontWeight="semibold">
+                {share ? `${m(msg("Share"))} · v${share.version}` : m(msg("Share"))}
+              </Text>
+              {statusMessage && (
+                <Text color={colors.muted} fontSize={13}>
+                  {statusMessage}
+                </Text>
+              )}
+              {shareUrls.map((entry) => (
+                <Pressable
+                  layout={{ paddingVertical: 8 }}
+                  key={entry.url}
+                  disabled={mutating || !canGetUrls}
+                  onPress={() => handleCopyUrl(entry.url)}
+                >
+                  <Text color={colors.primaryText} fontSize={13}>
+                    {`${reachLabel(entry.reach)} · ${m(msg("Copy link"))}`}
+                  </Text>
+                  <Text color={colors.muted} fontSize={12} numberOfLines={1}>
+                    {entry.host}
+                  </Text>
+                </Pressable>
+              ))}
+              <View layout={{ gap: 16 }}>
+                {canShare && share && share.version !== selected.version ? (
+                  <Pressable
+                    disabled={mutating || !sharesReady}
+                    onPress={() => void handleShare(selected.version)}
+                  >
+                    <Text color={colors.primaryText} fontSize={12}>
+                      {m(msg`Update link to v${{ version: selected.version }}`)}
+                    </Text>
+                  </Pressable>
+                ) : null}
+                {canRevoke && share ? (
+                  <Pressable
+                    disabled={mutating || !sharesReady}
+                    onPress={() => void handleStopSharing()}
+                  >
+                    <Text color={colors.muted} fontSize={12}>
+                      {m(msg("Stop sharing"))}
+                    </Text>
+                  </Pressable>
+                ) : null}
+                <Pressable onPress={closeShare}>
+                  <Text color={colors.muted} fontSize={12}>
+                    {m(msg("Close"))}
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
+          </ScrollView>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+interface MenuAction {
+  readonly id: string;
+  readonly title: string;
+  readonly selected?: boolean;
+  readonly disabled?: boolean;
+  readonly onPress: () => void;
+}
+
+function ArtifactMenu({
+  label,
+  text,
+  items,
+}: {
+  readonly label: string;
+  readonly text: string;
+  readonly items: readonly MenuAction[];
+}) {
+  const colors = useTheme();
+  return (
+    <View layout={{ paddingVertical: 8, paddingHorizontal: 4 }}>
+      <Text color={colors.foreground} fontSize={13}>
+        {text}
+      </Text>
+      <MenuOverlay
+        accessibilityTitle={label}
+        items={items.map((item) => ({
+          id: item.id,
+          title: item.title,
+          on: item.selected ?? false,
+          group: "",
+          disabled: item.disabled ?? false,
+        }))}
+        onSelect={(id) => items.find((item) => item.id === id)?.onPress()}
+      />
     </View>
   );
 }

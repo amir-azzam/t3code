@@ -466,7 +466,7 @@ export function artifactShareAddresses(urls: readonly ArtifactShareUrl[]) {
 /** The links another device can open. A loopback link only works on the server's own computer. */
 export function reachableArtifactShareUrls(
   urls: ReadonlyArray<ArtifactShareUrl>,
-): ReadonlyArray<ArtifactShareUrl> {
+): ReadonlyArray<ArtifactShareUrl & { readonly host: string }> {
   return artifactShareAddresses(urls).filter((entry) => entry.reach !== "local");
 }
 

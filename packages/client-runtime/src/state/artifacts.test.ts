@@ -1,5 +1,8 @@
+import * as NodeVM from "node:vm";
 import {
   ARTIFACT_RUNTIME_ERROR_MESSAGE_TYPE,
+  injectArtifactRuntimeErrorReporter,
+  injectArtifactDocumentCsp,
   parseArtifactRuntimeErrorMessage,
   parseUnifiedDiffLines,
   computeArtifactViewportFrame,
@@ -28,6 +31,8 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import {
   artifactShareAddresses,
+  artifactWebViewHtml,
+  parseArtifactWebViewError,
   reachableArtifactShareUrls,
   assembleArtifactDocument,
   createArtifactEnvironmentAtoms,
@@ -104,7 +109,9 @@ describe("client-runtime/state/artifacts", () => {
       host: "127.0.0.2:3000",
       reach: "local",
     });
-    expect(reachableArtifactShareUrls([local, lan]).map((entry) => entry.url)).toEqual([lan.url]);
+    expect(reachableArtifactShareUrls([local, lan])).toEqual([
+      { ...lan, host: "192.168.1.2:3000" },
+    ]);
   });
 
   it("finds previous version for diffing", () => {
@@ -185,6 +192,39 @@ describe("client-runtime/state/artifacts", () => {
       toVersion: 2,
     });
     expect(resolveArtifactComparisonRange(versions, 1, null, null)).toBeNull();
+  });
+
+  it("delivers startup errors and rejected promises through the mobile WebView bridge", () => {
+    const messages: string[] = [];
+    const listeners = new Map<string, (event: unknown) => void>();
+    const page = {
+      ReactNativeWebView: { postMessage: (data: string) => messages.push(data) },
+      addEventListener: (type: string, listener: (event: unknown) => void) =>
+        listeners.set(type, listener),
+      postMessage: (data: unknown, _targetOrigin: string) =>
+        listeners.get("message")?.({ source: page, data }),
+    };
+    const html = artifactWebViewHtml(
+      injectArtifactDocumentCsp(
+        injectArtifactRuntimeErrorReporter(
+          '<!doctype html><script>window.__t3ReportArtifactError({message:"First render",stack:"at App"});</script>',
+        ),
+      ),
+    );
+    const context = NodeVM.createContext({ window: Object.assign(page, { parent: page }) });
+    for (const [, code] of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+      NodeVM.runInContext(code!, context);
+    }
+    listeners.get("error")?.({ message: "Script failed" });
+    listeners.get("unhandledrejection")?.({ reason: "Promise failed" });
+    page.postMessage({ type: "theme" }, "*");
+    expect(messages.map(parseArtifactWebViewError)).toEqual([
+      { message: "First render", stack: "at App" },
+      { message: "Script failed", stack: "" },
+      { message: "Promise failed", stack: "" },
+    ]);
+    expect(parseArtifactWebViewError("not JSON")).toBeNull();
+    expect(parseArtifactWebViewError('{"type":"theme"}')).toBeNull();
   });
 
   it("bounds untrusted preview diagnostics and prepares a versioned draft", () => {
